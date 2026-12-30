@@ -1,0 +1,29 @@
+MiniSkydive-Go
+Go port and Windows integration by MiniSkydive-Go contributors.
+
+This distribution contains material from MiniSkydive by MiG-NJU.
+https://github.com/MiG-NJU/MiniSkydive
+Revision f64c0325d63e551028caa061f39ce9ee43fbe7ef
+Licensed under Apache License, Version 2.0. See UPSTREAM-LICENSE.
+Paper: https://arxiv.org/abs/2612.35593
+Chang Nie, Xiaoyu Liu, Yuhao Ji, Shaoqi Dong, Yuxuan Du, Chaoyou Fu.
+
+Modifications in this distribution
+  internal/prompts/system.txt and realtime.txt extract the original prompt
+  literals from agent/prompts.py and llm/realtime_bridge.py. templates.json
+  represents platform profiles and dynamic literals from those files and
+  agent/runtime.py, agent/reflector.py and llm/client.py as JSON. instant.json
+  contains site patterns and app aliases extracted from actions/parser.py.
+  The Go builders, agent runtime, context, visual feedback, stream handling,
+  recall, watcher, model client and session code port and adapt the upstream
+  Python behavior. The regression tests adapt upstream scenarios.
+  Version 0.9 adapts llm/realtime_bridge.py, api/skydive_session.py,
+  audio/tts.py, actions/parser.py, actions/windows_executor.py,
+  context/history_store.py and llm/client.py for explicit opt-in streaming,
+  local confirmation, bounded SQLite retention and session cleanup.
+  The Go edition adds a Wails interface, CDP controls,
+  driver-specific capability limits, confirmations, and optional SQLite.
+  tools/import-prompts.mjs records the individual upstream source blob IDs.
+
+This independent port is not an official release by MiG-NJU.
+Additional license notices are included in THIRD-PARTY-NOTICES.txt.

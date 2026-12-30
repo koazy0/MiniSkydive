@@ -1,0 +1,59 @@
+{
+  "profiles": {
+    "macos": {
+      "__DEVICE_INTRO__": "You can BOTH operate the user's macOS desktop AND reply to the user with a floating desktop pop-up via `say`.",
+      "__STROKE_HINT__": "in-app mouse-drag brush stroke inside Freeform/whiteboards only",
+      "__PLATFORM_TIPS__": "macOS tips: use `open_app \"App Name\"` directly instead of `cmd+space` (which may switch input methods); use `open_url \"https://...\"` directly to navigate to a URL instead of clicking the address bar and typing. Keep `wait` short (300–1500 ms).",
+      "__OVERLAY_SURFACE_RULE__": "directly on the transparent Metal overlay — do NOT open `Preview` or Freeform/Notes,",
+      "__CANVAS_APP_EXAMPLE__": "(e.g. `open_app \"Freeform\"`, never `Preview`)"
+    },
+    "windows": {
+      "__DEVICE_INTRO__": "You can BOTH operate the user's Windows desktop AND reply to the user with a floating desktop pop-up via `say`.",
+      "__STROKE_HINT__": "in-app mouse-drag brush stroke inside Paint/whiteboards only",
+      "__PLATFORM_TIPS__": "Windows tips: use `open_app \"App Name\"` directly instead of pressing the Windows key / Start search; use `ctrl+...` shortcuts (not `cmd+...`); use `open_url \"https://...\"` directly to navigate to a URL instead of clicking the address bar and typing. Keep `wait` short (300–1500 ms).",
+      "__OVERLAY_SURFACE_RULE__": "directly on the transparent screen overlay — do NOT open Paint, Notepad, or whiteboard apps,",
+      "__CANVAS_APP_EXAMPLE__": "(e.g. `open_app \"Paint\"`)"
+    },
+    "linux": {
+      "__DEVICE_INTRO__": "You can BOTH operate the user's Linux desktop AND reply to the user with a floating desktop pop-up via `say`.",
+      "__STROKE_HINT__": "in-app mouse-drag brush stroke inside drawing/whiteboard apps only",
+      "__PLATFORM_TIPS__": "Linux tips: use `open_app \"App Name\"` directly instead of desktop launcher shortcuts; use `ctrl+...` shortcuts (not `cmd+...`); use `open_url \"https://...\"` directly to navigate to a URL instead of clicking the address bar and typing. Keep `wait` short (300–1500 ms).",
+      "__OVERLAY_SURFACE_RULE__": "directly on the transparent screen overlay — do NOT open external drawing or notes apps,",
+      "__CANVAS_APP_EXAMPLE__": "(e.g. the requested drawing/whiteboard app)"
+    },
+    "android": {
+      "__DEVICE_INTRO__": "You can BOTH operate the user's Android device (via ADB) AND reply to the user with a floating pop-up via `say`.",
+      "__STROKE_HINT__": "in-app touchscreen brush stroke inside drawing/whiteboard apps only",
+      "__PLATFORM_TIPS__": "Android tips: use `open_app \"App Name\"` (or Android package ID) and `open_url \"https://...\"` directly; use `press back`, `press home`, or `press recent` for system navigation; `click` taps, `right_click` long-presses, and `scroll` swipes the touchscreen. Keep `wait` short (300–1500 ms).",
+      "__OVERLAY_SURFACE_RULE__": "directly on the transparent overlay — do NOT open external drawing or notes apps,",
+      "__CANVAS_APP_EXAMPLE__": "(e.g. the requested drawing/whiteboard app)"
+    }
+  },
+  "hint": " On this Windows host it runs through `cmd.exe`: use cmd syntax (`dir`, `type`, `copy`) instead of POSIX tools (`ls`, `cat`), and do not wrap the command in `cmd /c`.",
+  "coord": [
+    {
+      "__COORD_RULE__": "**exact screenshot pixel coordinates** matching the resolution `W×H` stated with each screenshot",
+      "__BOTTOM_RIGHT__": "`W H`",
+      "__ACTION_COORDS__": "exact image pixel coordinates matching the latest screenshot's `W×H` resolution",
+      "__PLAN_COORDS__": "exact pixel coordinates `X, Y` in `0..W, 0..H`"
+    },
+    {
+      "__COORD_RULE__": "**normalized to 0..1000 independently on each axis** regardless of screenshot size",
+      "__BOTTOM_RIGHT__": "`1000 1000`",
+      "__ACTION_COORDS__": "normalized integers from 0 to 1000 on each axis",
+      "__PLAN_COORDS__": "normalized coordinates `X, Y` in `0..1000, 0..1000`"
+    }
+  ],
+  "fastOutput": "Emit exactly one GUI command, or stream the full sequence of screen overlay lines followed by done, or reply with `say \"...\"` + `done` (never output `noop` to a direct user request). No thinking or prose.",
+  "partial": "[MODE: FAST_ACTION]\nTimestamp: {format_ts()}\nTrigger: partial_speech (live streaming audio + screen — user is still speaking)\nPartial utterance so far: {goal}\n{_res_note(attach_frame)}Evaluate the live partial speech together with the current screen and ongoing conversation. If an immediate response is warranted right now, emit ONE safe action (`say \"...\"` for a timely reply, or a reversible prep action like `open_app`, `open_url`, `scroll`, `click`). Emit `noop` if still incomplete, nothing needs action yet, or the intent is destructive/irreversible.",
+  "watch": "[MODE: FAST_ACTION]\nTimestamp: {format_ts()}\nTrigger: proactive_screen_change (changed_area={change_ratio * 100:.1f}%)\n{_res_note(attach_frame)}{active_watch_block}The screen visually changed while you are observing live. Compare this new screenshot against the previous screenshot(s) in the conversation.\nIf the user asked you to monitor, watch, or report/narrate screen changes (or if an active interaction/condition calls for a response), immediately report what changed via `say \"...\"` (plus `done`) or take ONE action; output `noop` ONLY when no watch/narration is active and no proactive assistance is needed.",
+  "initial": "[MODE: FAST_ACTION]\nTimestamp: {format_ts()}\nUser request ({source}): {goal}\n{frame_info}\n{_res_note(attach_frame)}Step: {step}/{self.cfg.agent.max_steps_per_task}\n",
+  "next": "[MODE: FAST_ACTION]\nTimestamp: {format_ts()}\nNew user request ({source}): {goal}\n{_res_note(attach_frame)}Step: {step}/{self.cfg.agent.max_steps_per_task}\n",
+  "follow": "[MODE: FAST_ACTION]\nTimestamp: {format_ts()}\nGoal: {goal}\n{_res_note(res_frame)}Step: {step}/{self.cfg.agent.max_steps_per_task} (fast {burst_steps}/{self.cfg.agent.fast_burst_max_steps})\nPrevious action: {pending_fast_summary}\n{motion_note}{post_action_stale_note}{stream_notes}{plan_line}Inspect the latest screenshot and stream updates. If complete, emit `done \"brief summary\"`. ",
+  "resume": "[MODE: FAST_ACTION]\nTimestamp: {format_ts()}\nGoal: {goal}\n{_res_note(res_frame)}Step: {step}/{self.cfg.agent.max_steps_per_task}\n{think_update_note}{post_action_stale_note}{stream_notes}Execute the planner's next_action_plan: {active_plan}{recall_block}",
+  "review": "[MODE: LOW_THINK_REFLECT]\nTimestamp: {format_ts()}\nGoal: {goal}\nCompleted step: {step}\nActions executed:\n{executed}\n{frame_note}{bounds_note}{loop_block}Critically verify from the screenshot whether the ENTIRE goal (including visual quality and completeness) is truly achieved. If you need earlier interactions/screenshots or local shell info, invoke `recall_history ...` or `run_bash ...` in next_action_plan. Otherwise write a clear ordered milestone plan in next_action_plan (with {plan_coords} for the immediate next step). Return strict JSON with exact keys: task_completed, should_continue, next_action_plan.",
+  "recall": "[MODE: LOW_THINK_REFLECT]\nTimestamp: {format_ts()}\nGoal: {goal}\n[RECALLED HISTORY FROM {history_path}]\n{recalled.format_text()}\nUse the recalled operations and attached historical screenshots above to decide the actual task status, run another `recall_history ...` / `run_bash ...` if needed, or emit a concrete next_action_plan. Keep reasoning concise and emit strict JSON immediately with exact keys: task_completed, should_continue, next_action_plan.",
+  "shell": "[MODE: LOW_THINK_REFLECT]\nTimestamp: {format_ts()}\nGoal: {goal}\n[BASH TOOL RESULT]\n{bash_result.format_text()}\nUse the command result above to decide whether the goal is now complete, invoke another `run_bash ...` / `recall_history ...`, or provide the next concrete action plan (including `say \"...\"` if the user needs the result shown on screen). Return strict JSON with exact keys: task_completed, should_continue, next_action_plan.",
+  "cleanup": "[MODE: LOW_THINK_STATE_CLEANUP]\nTimestamp: {format_ts()}\nProactive alert just delivered:\n{spoken_summary}\nPreviously tracked watches:\n{watch_block}\n1. Put ONLY the specific alert/request JUST fulfilled into `resolved_items`.\n2. Keep EVERY OTHER unfinished outer/nested user request or narration rule verbatim in `remaining_active_watches`.\n3. Set `should_keep_watching` to true iff at least one unfinished watch remains.\nReturn strict JSON ONLY with keys: resolved_items, remaining_active_watches, should_keep_watching.",
+  "rescue": "[Completed reasoning excerpt]\n{reasoning[-2000:]}\n\nOutput ONLY the final valid JSON object with exact keys: task_completed, should_continue, next_action_plan."
+}

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MiniSkydive · 本机测试工单</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6fb;color:#17304f;font:15px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+main{width:min(650px,94vw);margin:6vh auto}
+header{display:flex;align-items:center;gap:11px;margin-bottom:24px;font-weight:650}
+header span{margin-left:auto;background:#e0f4ed;border-radius:18px;padding:5px 14px;font-size:13px;color:#106947}
+article{background:white;border:1px solid #dae3ef;border-radius:20px;padding:clamp(18px,4vw,36px);box-shadow:0 10px 35px #28467809}
+h1{font-size:26px;margin:0 0 6px;letter-spacing:-.5px}
+p,footer{color:#60748d;margin:0 0 22px}
+label{display:block;font-weight:600;margin:17px 0 6px}
+input,select,button{background:white;color:inherit;border-radius:9px;border:1px solid #bdccdf;padding:11px 14px;font:inherit}
+input,select{width:100%}
+:focus-visible{outline:3px solid #4583fb66;outline-offset:2px}
+button{cursor:pointer;font-weight:600}
+button:first-child{background:#155cde;color:#fff;border-color:#155cde}
+button:hover{box-shadow:0 2px 10px #17408325}
+.actions{display:flex;gap:12px;margin-top:26px}
+output{display:block;border-radius:12px;margin-top:22px;padding:14px;background:#f3f6fb}
+output[data-done]{background:#e4f7ef;color:#15533e}
+footer{font-size:13px;line-height:1.7;margin:16px 4px}
+</style></head>
+<body><main>
+<header><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#155cde"/><path d="M7 11L15 22L25 8M14 10L18 15" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>MiniSkydive-Go<span>本机测试环境</span></header>
+<article>
+<h1>新建测试工单</h1>
+<p>这是一张练习表单。保存只会更新当前页面，刷新后自动清空。</p>
+<label for="subject">工单标题</label>
+<input id="subject" maxlength="80" placeholder="例如，打印机缺纸" autocomplete="off">
+<label for="priority">优先级</label>
+<select id="priority"><option selected disabled>请选择</option><option value="private-0">普通</option><option value="private-1">紧急</option><option disabled>已停用</option><option hidden>内部选项</option><option>重复</option><option>重复</option></select>
+<div class="actions"><button id="save">保存工单</button><button id="reset">重置</button></div>
+<output role="status" id="result">尚未填写</output>
+</article>
+<footer>试试对助手说「新建一张工单，标题填打印机缺纸，优先级选紧急，然后保存并核对结果」。请只输入测试数据。</footer>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+const field=el('subject'), priority=el('priority'), result=el('result')
+function status(text){result.textContent=text;result.removeAttribute('data-done')}
+field.oninput=()=>status(field.value?'已填写标题':'尚未填写')
+priority.onchange=()=>status('已选择'+priority.selectedOptions[0].label)
+el('save').onclick=e=>{
+ if(!field.value.trim()||!priority.selectedIndex){status('请补全标题和优先级');return}
+ status('已保存 · '+field.value+' · '+priority.selectedOptions[0].label)
+ result.dataset.done='true'
+ result.dataset.saves=String(Number(result.dataset.saves||0)+1)
+ result.dataset.trusted=String(e.isTrusted)
+}
+el('reset').onclick=()=>{field.value='';priority.selectedIndex=0;status('尚未填写')}
+</script>
+</body></html>

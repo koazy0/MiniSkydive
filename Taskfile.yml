@@ -1,0 +1,31 @@
+version: '3'
+vars:
+  APP_NAME: MiniSkydive-Go
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+includes:
+  common: ./build/Taskfile.yml
+
+tasks:
+  build:
+    summary: Build the Windows client
+    cmds:
+      - task: common:deps
+      - wails3 generate bindings -clean=true -ts -i
+      - npm --prefix frontend run {{if eq .DEV "true"}}build:dev{{else}}build{{end}}
+      - wails3 generate syso -arch {{ARCH}} -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out wails_windows_{{ARCH}}.syso
+      - go build -buildvcs=false {{if eq .DEV "true"}}-gcflags=all="-N -l"{{else}}-tags production -trimpath -ldflags="-s -w -H windowsgui"{{end}} -o bin/{{.APP_NAME}}.exe .
+      - node tools/licenses.mjs --bundle
+    env:
+      CGO_ENABLED: '0'
+
+  run:
+    cmds:
+      - bin/{{.APP_NAME}}.exe
+
+  dev:
+    cmds:
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
+
+  test:
+    cmds:
+      - go test ./...
