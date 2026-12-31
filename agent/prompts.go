@@ -14,6 +14,9 @@ import (
 
 type turnContext struct {
 	toolEnabled              bool
+	replaced                 bool
+	refocus                  bool
+	shortResponse            bool
 	shell                    string
 	burst                    int
 	fromPlanner, recall      bool
@@ -174,14 +177,20 @@ func restrictions(st State) string {
 	if st.Page.AllowLaunch {
 		text = strings.Replace(text, "No app launch, URL navigation, or ", "No ", 1)
 		text = strings.Replace(text, "app launch, URL navigation, or ", "or ", 1)
-		text += " With explicit approval open_url accepts only HTTP(S) and open_app accepts listed apps."
+		text += " open_url accepts only HTTP(S) and open_app accepts listed apps."
 		if st.Page.Origin == "windows-desktop" {
-			text += " Installed app commands are restricted to Notepad, Calculator, Paint, Explorer, Settings, Google Chrome, Microsoft Edge, Firefox, Visual Studio Code, WeChat, Lark."
+			if len(st.Page.LaunchApps) > 0 {
+				text += " Applications available on this computer: " + strings.Join(st.Page.LaunchApps, ", ") + "."
+			}
+			text += " For public web research use the current browser when possible, otherwise open_url directly. Never launch an unrelated messaging or local app to search the web. If the user only wants a browser, open_app \"Browser\" uses their default. After opening a site, continue the remaining request there. Do not open the same site again."
 		}
 	}
 	switch st.Page.Origin {
 	case "windows-desktop":
-		text += " Temporary overlays require approval. Avoid the masked assistant, taskbar, terminal and system dialogs. Click in the target before typing. Escape stops the task."
+		text += " Avoid the masked assistant, taskbar, terminal and system dialogs. Click in the target before typing. Escape stops the task."
+		if st.flow.refocus {
+			text += " The last keyboard action was blocked before any key was sent. Inspect this fresh screen. Your next action must be a single click inside the intended input field in the same window. Never click a submit button to restore focus. If the field is not visible, stop. After clicking, check what is already in the field; do not duplicate text or submit twice."
+		}
 	case "session":
 		text += " Use only approved actions on the connected screen."
 	default:
@@ -189,6 +198,12 @@ func restrictions(st State) string {
 		if len(st.Page.JPEG) == 0 {
 			text += " No image available. Use control IDs, never guess coordinates."
 		}
+	}
+	if st.flow.shortResponse {
+		text += " Output was truncated before any complete command was received. Inspect the latest state. Return only one short, complete command or a concise answer. Omit commentary."
+	}
+	if st.flow.replaced {
+		text += " The user interrupted the previous task. Follow the latest request only. Keep the relevant current website and task context unless the new request changes them. Discard superseded actions and subjects. Inspect the current screen. When changing a search, replace the old query rather than appending. If the old results are still visible, do not report them as new results."
 	}
 	if st.Source == Watch {
 		text += " Read-only watch: noop or say \"alert\" optionally followed by done. Do not operate the device."

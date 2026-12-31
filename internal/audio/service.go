@@ -16,11 +16,13 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
 type endpoint struct{ url, host, model, key string }
 type Service struct {
+	mu       sync.RWMutex
 	asr, tts endpoint
 	voice    string
 	http     *http.Client
@@ -53,7 +55,28 @@ func New() *Service {
 	}}
 }
 
-func (s *Service) Info() Providers { return Providers{s.asr.host, s.tts.host} }
+func (s *Service) recognizer() endpoint {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.asr
+}
+
+func (s *Service) Info() Providers { return Providers{s.recognizer().host, s.tts.host} }
+
+// ConfigureRecognition swaps the entire endpoint between requests. Existing
+// requests retain their original destination and credential.
+func ConfigureRecognition(s *Service, address, model, key string) {
+	var next endpoint
+	if address != "" {
+		u, err := url.Parse(address)
+		if err == nil && u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https") && model != "" {
+			next = endpoint{address, u.Scheme + "://" + u.Host, model, key}
+		}
+	}
+	s.mu.Lock()
+	s.asr = next
+	s.mu.Unlock()
+}
 func (s *Service) post(ctx context.Context, to endpoint, content string, data []byte, max int64) ([]byte, error) {
 	if to.url == "" {
 		return nil, errors.New("语音服务未配置")
@@ -101,6 +124,7 @@ func pcmWAV(pcm []byte) []byte {
 }
 
 func (s *Service) Recognize(ctx context.Context, base64PCM string) (string, error) {
+	asr := s.recognizer()
 	if len(base64PCM) > 1_300_000 {
 		return "", errors.New("语音片段超过 30 秒")
 	}
@@ -110,7 +134,7 @@ func (s *Service) Recognize(ctx context.Context, base64PCM string) (string, erro
 	}
 	var body bytes.Buffer
 	m := multipart.NewWriter(&body)
-	if err = m.WriteField("model", s.asr.model); err != nil {
+	if err = m.WriteField("model", asr.model); err != nil {
 		return "", err
 	}
 	file, err := m.CreateFormFile("file", "utterance.wav")
@@ -123,7 +147,7 @@ func (s *Service) Recognize(ctx context.Context, base64PCM string) (string, erro
 	if err = m.Close(); err != nil {
 		return "", err
 	}
-	data, err := s.post(ctx, s.asr, m.FormDataContentType(), body.Bytes(), 65536)
+	data, err := s.post(ctx, asr, m.FormDataContentType(), body.Bytes(), 65536)
 	if err != nil {
 		return "", err
 	}

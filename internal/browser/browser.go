@@ -39,8 +39,8 @@ var (
 		Timeout:       3 * time.Second,
 	}
 	wsPath         = regexp.MustCompile("^/devtools/browser/[A-Za-z0-9-]+$")
-	ErrChanged     = errors.New("标签页已关闭或来源已变化，请重新选择")
-	ErrUnavailable = errors.New("未找到本机调试端口，请确认浏览器已授权并开启 CDP")
+	ErrChanged     = errors.New("原来的网页已关闭或跳到了别的网站，请重新选择。")
+	ErrUnavailable = errors.New("浏览器连接已断开，请重新打开网页。")
 )
 
 func get(ctx context.Context, port int, endpoint string, result any) error {
@@ -81,7 +81,7 @@ func List(ctx context.Context, port int) ([]Tab, error) {
 func validatedSocket(port int, address string) (string, error) {
 	u, err := url.Parse(address)
 	if err != nil || u.User != nil || u.Scheme != "ws" || u.Host != fmt.Sprintf("127.0.0.1:%d", port) || !wsPath.MatchString(u.EscapedPath()) || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("浏览器返回的调试地址不属于当前本机端口")
+		return "", errors.New("浏览器返回的地址和你选的不一样，已停止连接。")
 	}
 	return u.String(), nil
 }

@@ -175,9 +175,9 @@ func TestObservationContinuesWhileWaiting(t *testing.T) {
 	}
 }
 
-func TestDemo(t *testing.T) {
-	d := &Demo{}
-	msg, err := Run(t.Context(), "demo", d, d, Hooks{Approve: allow})
+func TestRecallAfterTwoActions(t *testing.T) {
+	d := &recallFixture{}
+	msg, err := Run(t.Context(), "verify", d, d, Hooks{Approve: allow})
 	if err != nil || !strings.Contains(msg, "检查通过") {
 		t.Fatal(msg, err)
 	}

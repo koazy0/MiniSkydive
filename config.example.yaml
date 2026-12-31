@@ -1,0 +1,9 @@
+model:
+  protocol: chat_completions  # chat_completions | responses | anthropic
+  base_url: https://gateway.example.org/v1
+  name: your-model
+  fast_max_tokens: 4096       # 快速执行
+  reflect_max_tokens: 16384   # 深度推理
+  # reflect_model: your-review-model
+  # api_key: optional
+  # dialect: openai

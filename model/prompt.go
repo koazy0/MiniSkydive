@@ -47,6 +47,9 @@ func (c *Client) encode(s agent.State, fast bool, limit int, rescue string, medi
 			s.Current = current
 		}
 	}
+	if c.protocol == Responses || c.protocol == Anthropic {
+		media = nil
+	}
 	messages := []wireMessage{{"system", s.System}}
 	for _, p := range s.Prefix {
 		messages = append(messages, userMessage(p, media), wireMessage{"assistant", p.Reply})
@@ -60,13 +63,17 @@ func (c *Client) encode(s agent.State, fast bool, limit int, rescue string, medi
 		}
 	}
 	messages = append(messages, last)
-	p := map[string]any{"model": c.model, "messages": messages, "stream": fast && limit == 0, "max_tokens": 768}
+	maxTokens := c.fastMaxTokens
 	if !fast {
-		p["max_tokens"] = 6144
+		maxTokens = c.reflectMaxTokens
 	}
 	if limit > 0 {
-		p["max_tokens"] = limit
+		maxTokens = limit
 	}
+	if c.protocol == Responses || c.protocol == Anthropic {
+		return c.encodeNative(messages, fast && limit == 0, maxTokens, (!fast || rescue != "") && limit != 1)
+	}
+	p := map[string]any{"model": c.model, "messages": messages, "stream": fast && limit == 0, "max_tokens": maxTokens}
 	if (!fast || rescue != "") && limit != 1 {
 		p["response_format"] = map[string]string{"type": "json_object"}
 	}

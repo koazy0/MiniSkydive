@@ -114,11 +114,14 @@ func (n *native) dispatch(ctx context.Context, b image.Rectangle, a agent.Action
 	if err := n.idle(ctx, b); err != nil {
 		return err
 	}
+	if n.refocus && (a.Op != "click" || a.Point == nil) {
+		return agent.ErrInputFocus
+	}
 	if a.Op == "open_app" || a.Op == "open_url" {
 		n.selected = 0
 		n.focus = 0
 		n.pid = 0
-		return launch(a)
+		return n.launch(ctx, a)
 	}
 	if a.Point == nil {
 		return n.keyboard(ctx, b, a)
@@ -128,6 +131,12 @@ func (n *native) dispatch(ctx context.Context, b image.Rectangle, a agent.Action
 	pid := owner(handle)
 	if handle == 0 || pid == 0 || pid == uint32(os.Getpid()) || handle == n.handle {
 		return agent.ErrDenied
+	}
+	if n.refocus {
+		active, _, _ := foreground.Call()
+		if err := n.checkRecovery(handle, pid, active); err != nil {
+			return err
+		}
 	}
 	return n.pointer(ctx, b, a, handle, pid)
 }
@@ -162,6 +171,51 @@ func focusedChild(top uintptr) uintptr {
 		return 0
 	}
 	return info.focus
+}
+
+var errSwitchedWindow = errors.New("你切到了另一个窗口，已停止输入。")
+
+func (n *native) checkRecovery(top uintptr, pid uint32, active uintptr) error {
+	if n.selected != 0 && (top != n.selected || pid != n.pid) {
+		return errSwitchedWindow
+	}
+	if active != top && active != n.handle {
+		return errSwitchedWindow
+	}
+	return nil
+}
+
+// The first nonzero HWND can still be the old control while Windows
+// processes the click. Bind only after consecutive matching samples.
+// With a previous binding, wait exclusively for that exact child.
+func awaitFocus(ctx context.Context, expected uintptr, interval time.Duration, read func() (uintptr, error)) (uintptr, error) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var last uintptr
+	streak := 0
+	for range 20 {
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-ticker.C:
+		}
+		h, err := read()
+		if err != nil {
+			return 0, err
+		}
+		if h == 0 || (expected != 0 && h != expected) {
+			last, streak = 0, 0
+			continue
+		}
+		if last != h {
+			last, streak = h, 0
+		}
+		streak++
+		if streak == 3 {
+			return h, ctx.Err()
+		}
+	}
+	return 0, agent.ErrInputFocus
 }
 
 // Check the expected top-level window immediately before and after moving.
@@ -201,6 +255,12 @@ func (n *native) pointer(ctx context.Context, b image.Rectangle, a agent.Action,
 		}
 		return dispatchInput(wheel...)
 	case "click", "right_click", "double_click", "middle_click":
+		if n.refocus {
+			active, _, _ := foreground.Call()
+			if err := n.checkRecovery(handle, pid, active); err != nil {
+				return err
+			}
+		}
 		down, up := uint32(2), uint32(4)
 		if a.Op == "middle_click" {
 			down, up = 32, 64
@@ -219,19 +279,16 @@ func (n *native) pointer(ctx context.Context, b image.Rectangle, a agent.Action,
 		if a.Op != "right_click" && a.Op != "middle_click" {
 			n.selected = handle
 			n.pid = pid
-			n.focus = 0
-			// Give the clicked process a bounded interval to handle mouse-up
-			// before binding keyboard input to its new focus.
-			for i := 0; i < 6; i++ {
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(20 * time.Millisecond):
+			n.refocus = false
+			// A completed click can also open a new window or have no focus
+			// at all. Do not report the click as failed or send it twice.
+			n.focus, _ = awaitFocus(ctx, 0, 25*time.Millisecond, func() (uintptr, error) {
+				if owner(handle) != pid {
+					return 0, errSwitchedWindow
 				}
-				if n.focus = focusedChild(handle); n.focus != 0 {
-					break
-				}
-			}
+				return focusedChild(handle), nil
+			})
+			return ctx.Err()
 		}
 		return nil
 	case "drag", "stroke":
@@ -332,22 +389,51 @@ func (n *native) keyboard(ctx context.Context, b image.Rectangle, a agent.Action
 	if err != nil {
 		return err
 	}
-	if n.selected == 0 || n.pid != owner(n.selected) {
-		return errors.New("请先在本次任务内点击目标窗口，再输入文字或按键")
+	if n.selected == 0 {
+		n.refocus = true
+		return agent.ErrInputFocus
+	}
+	if n.pid == 0 || n.pid != owner(n.selected) {
+		return errSwitchedWindow
 	}
 	current, _, _ := foreground.Call()
 	if current != n.selected {
 		if current != n.handle {
-			return errors.New("前台窗口已改变，已停止输入")
+			return errSwitchedWindow
 		}
 		focusWindow.Call(n.selected)
 	}
-	if err := n.idle(ctx, b); err != nil {
-		return err
+	check := func() (uintptr, error) {
+		if err := n.idle(ctx, b); err != nil {
+			return 0, err
+		}
+		top, _, _ := foreground.Call()
+		if owner(n.selected) != n.pid || (top != n.selected && top != n.handle && top != 0) {
+			return 0, errSwitchedWindow
+		}
+		if top != n.selected {
+			return 0, nil
+		}
+		return focusedChild(top), nil
 	}
-	current, _, _ = foreground.Call()
-	if current != n.selected || owner(current) != n.pid || n.focus == 0 || focusedChild(current) != n.focus {
-		return errors.New("目标输入焦点已改变或无法确认，请重新点击目标控件")
+	// Activation is asynchronous. Never adopt a different field during
+	// restoration and never call SendInput again after a partial dispatch.
+	if n.focus != 0 {
+		_, err = awaitFocus(ctx, n.focus, 15*time.Millisecond, check)
+		if err != nil && !errors.Is(err, agent.ErrInputFocus) {
+			return err
+		}
+		if err == nil {
+			h, err := check()
+			if err != nil {
+				return err
+			}
+			if h == n.focus {
+				return dispatchInput(records...)
+			}
+		}
 	}
-	return dispatchInput(records...)
+	n.focus = 0
+	n.refocus = true
+	return agent.ErrInputFocus
 }

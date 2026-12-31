@@ -16,7 +16,6 @@ import {
   Play,
   Minus,
   Monitor,
-  MousePointer2,
   Pin,
   PinOff,
   Plus,
@@ -29,32 +28,81 @@ import { Floating, type Mode } from './Floating'
 import { Change } from '../bindings/miniskydive-go/internal/float/controller'
 import {
   Answer,
-  Submit,
+  SubmitTask,
   ModelName,
   Stop,
   ResetConversation,
   Pause,
 } from '../bindings/miniskydive-go/internal/assistant/service'
+import { Preferences } from '../bindings/miniskydive-go/internal/settings/shortcuts'
 import { useVoice } from './useVoice'
 import type { Reply } from '../bindings/miniskydive-go/internal/assistant/models'
+import ModelPanel from './ModelPanel'
 import Connect, { type Selection } from './Connect'
 import { Mark, Sky } from './Sky'
 import './styles.css'
 
-type Turn = { text: string; reply?: Reply; steps: string[]; done: boolean }
+type Turn = {
+  text: string
+  reply?: Reply
+  steps: string[]
+  done: boolean
+  failed?: boolean
+  replaced?: boolean
+}
 const empty = { id: '', title: '', origin: '' }
 type Progress = { id: string; step: string; confirm: string; ticket: number; preview?: string }
 
+function Elapsed() {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const start = performance.now()
+    const timer = window.setInterval(
+      () => setSeconds(Math.floor((performance.now() - start) / 1000)),
+      1000,
+    )
+    return () => window.clearInterval(timer)
+  }, [])
+  return seconds >= 3 ? <small aria-hidden="true">{seconds} 秒</small> : null
+}
+
 export default function App() {
-  const [settings, setSettings] = useState(false)
+  const [settings, setSettings] = useState<false | 'scope' | 'model' | 'shortcuts'>(false)
+  const sendHeld = useRef(true)
+  const shortcut = useRef<(event: string) => void>(() => {})
+  useEffect(() => {
+    void Preferences()
+      .then((v) => {
+        sendHeld.current = v.send
+      })
+      .catch(() => {})
+    return Events.On('assistant:shortcut', (e) => shortcut.current(String(e.data)))
+  }, [])
   const [pinned, setPinned] = useState(true)
   const [mode, setMode] = useState<Mode>('ball')
+  const [inTray, setInTray] = useState(false)
   const [model, setModel] = useState('')
   const [approval, setApproval] = useState<Progress>()
   const switching = useRef(false)
   const [source, setSource] = useState<Selection>()
   const native = source?.tab.origin === 'windows-desktop'
   const readDesktop = native && source?.tab.id === 'desktop:read'
+  const [askFirst, setAskFirst] = useState(() => {
+    try {
+      return localStorage.getItem('MiniSkydive.confirmSteps') === 'yes'
+    } catch {
+      return false
+    }
+  })
+  function changeConfirmation(value: boolean) {
+    setAskFirst(value)
+    try {
+      localStorage.setItem('MiniSkydive.confirmSteps', value ? 'yes' : 'no')
+    } catch {
+      /* Keep the choice for this session. */
+    }
+  }
+  const [pendingTask, setPendingTask] = useState('')
   const [draft, setDraft] = useState('')
   const [turns, setTurns] = useState<Turn[]>([])
   const [busy, setBusy] = useState(false)
@@ -80,7 +128,7 @@ export default function App() {
     void Change('settle').then((m) => setMode(m as Mode))
     return Events.On('agent:progress', (event) => {
       const u = event.data as Progress
-      if (!u || u.id !== job.current) return
+      if (!u || u.id !== job.current || replacement.current) return
       if (u.confirm) {
         setApproval(u)
         return
@@ -98,15 +146,83 @@ export default function App() {
     if (job.current) void Stop(job.current)
     setApproval(undefined)
   }, [])
+  const editing = busy && draft.length > 0
+  // Let the user finish a correction without a desktop click stealing focus.
+  useEffect(() => {
+    const id = job.current
+    if (!id || !editing || paused) return
+    let ended = false
+    const applied = Pause(id, true).catch(() => false)
+    return () => {
+      if (ended) return
+      ended = true
+      void applied.then((changed) => {
+        if (changed && job.current === id && !replacement.current) void Pause(id, false)
+      })
+    }
+  }, [editing, paused])
   const preparing = useRef(false)
-  const voice = useVoice(stop, (value) => void submit(value, 'voice'), (value) => {
-    if (!value) {
-      if (preparing.current && !replacement.current) stop()
+  const voice = useVoice(
+    stop,
+    (value) => void submit(value, 'voice'),
+    (value) => {
+      if (!value) {
+        if (preparing.current && !replacement.current) stop()
+        return
+      }
+      if (job.current || !source || !model || readDesktop || watch || settings) return
+      void submit(value, 'voice_partial')
+    },
+    (id) => void submit('实时语音', 'realtime_voice', id),
+    (text, send) => {
+      if (send) void submit(text, 'text')
+      else {
+        setDraft((prev) => (prev + text).slice(0, 4096))
+        field.current?.focus()
+      }
+    },
+  )
+  shortcut.current = (action) => {
+    if (action === 'up') {
+      void voice.endHold()
       return
     }
-    if (job.current || !source || !model || readDesktop || watch || settings) return
-    void submit(value, 'voice_partial')
-  }, (id) => void submit('实时语音', 'realtime_voice', id))
+    if (action === 'cancel') {
+      voice.cancelHold()
+      return
+    }
+    if (action !== 'wake' && action !== 'down') return
+    setInTray(false)
+    void Change('panel').then((m) => {
+      setMode(m as Mode)
+      if (!settings) requestAnimationFrame(() => field.current?.focus())
+    })
+    if (action === 'wake' || settings) return
+    setVoicePrompt(false)
+    if (!voice.providers.asr) {
+      if (!job.current) {
+        voice.shutdown()
+        setSettings('shortcuts')
+      }
+      return
+    }
+    if (job.current) stop()
+    voice.beginHold(sendHeld.current)
+  }
+  // Native close and Alt+F4 share the same hook. Keep the webview mounted.
+  useEffect(() => {
+    const hide = Events.On('assistant:tray', () => {
+      setInTray(true)
+      stop()
+      voice.shutdown()
+      setVoicePrompt(false)
+    })
+    const show = Events.On('assistant:show', () => setInTray(false))
+    return () => {
+      hide()
+      show()
+    }
+  }, [stop])
   const collapse = useCallback(async () => {
     if (switching.current || job.current) return
     switching.current = true
@@ -118,7 +234,8 @@ export default function App() {
   }, [])
   // Avoid collapsing while a task, a draft or the settings view needs attention.
   useEffect(() => {
-    if (mode !== 'panel' || busy || draft || settings || voice.enabled || voicePrompt) return
+    if (inTray || mode !== 'panel' || busy || draft || settings || voice.enabled || voicePrompt)
+      return
     let timer: number
     let retired = false
     const reset = () => {
@@ -138,17 +255,18 @@ export default function App() {
       }, 20000)
     }
     reset()
-    const types = ['pointermove', 'pointerdown', 'keydown', 'wheel']
+    const types = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'focus']
     types.forEach((name) => window.addEventListener(name, reset))
     return () => {
       retired = true
       window.clearTimeout(timer)
       types.forEach((name) => window.removeEventListener(name, reset))
     }
-  }, [mode, busy, draft, settings, collapse, voice.enabled, voicePrompt])
+  }, [mode, busy, draft, settings, collapse, voice.enabled, voicePrompt, inTray])
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing) return
+      if (voice.cancelHold()) return
       if (voice.enabled) voice.shutdown()
       if (voicePrompt) {
         setVoicePrompt(false)
@@ -167,9 +285,22 @@ export default function App() {
     setApproval(undefined)
     await Answer(a.id, a.ticket, yes)
   }
-  async function submit(value: string, kind = watch ? 'screen_watch' : 'text', voiceId?: string) {
+  async function submit(
+    value: string,
+    kind = watch ? 'screen_watch' : 'text',
+    voiceId?: string,
+    target = source,
+  ) {
     const text = value.trim()
     if (!text) return
+    voice.cancelHold()
+    if (!target && kind === 'text' && !job.current) {
+      voice.shutdown()
+      setVoicePrompt(false)
+      setPendingTask(text)
+      setSettings('scope')
+      return
+    }
     voice.silence()
     const seq = voice.turn.current
     setVoicePrompt(false)
@@ -180,7 +311,8 @@ export default function App() {
       void Stop(job.current)
       return
     }
-    const id = voiceId ?? crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-')
+    const id =
+      voiceId ?? crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-')
     job.current = id
     preparing.current = kind === 'voice_partial'
     if (kind !== 'voice' && !preparing.current) setDraft('')
@@ -189,23 +321,34 @@ export default function App() {
     setBusy(true)
     setTurns((items) => [
       ...items.slice(-39),
-      { text: (kind === 'screen_watch' ? '观察 · ' : kind === 'voice_partial' ? '语音准备 · ' : '') + text, steps: [], done: false },
+      {
+        text:
+          (kind === 'screen_watch' ? '观察 · ' : kind === 'voice_partial' ? '语音准备 · ' : '') +
+          text,
+        steps: [],
+        done: false,
+      },
     ])
     try {
-      const reply = await Submit(
+      const reply = await SubmitTask(
         id,
         text,
-        source?.port ?? 0,
-        source?.tab ?? empty,
-        source?.vision ?? false,
-        source?.archive ?? false,
+        target?.port ?? 0,
+        target?.tab ?? empty,
+        target?.vision ?? false,
+        target?.archive ?? false,
         kind,
+        askFirst,
       )
+      if (replacement.current) return
       updateLast({ reply, done: true })
-      if ((kind === 'voice' || kind === 'realtime_voice') && reply.message) void voice.speak(reply.message, seq)
+      if ((kind === 'voice' || kind === 'realtime_voice') && reply.message)
+        void voice.speak(reply.message, seq)
     } catch (err) {
+      if (replacement.current) return
       const message = err instanceof Error ? err.message : String(err)
       updateLast({
+        failed: true,
         reply: { message: message.includes('context canceled') ? '任务已停止。' : message },
         done: true,
       })
@@ -216,15 +359,19 @@ export default function App() {
       setApproval(undefined)
       const next = replacement.current
       replacement.current = undefined
-      if (next) void submit(next.text, next.kind, next.voiceId)
+      if (next) {
+        updateLast({ done: true, replaced: true })
+        void submit(next.text, next.kind, next.voiceId, target)
+      }
     }
   }
 
   if (mode !== 'panel') return <Floating mode={mode} onMode={setMode} />
   const connect = () => {
+    setPendingTask('')
     voice.shutdown()
     setVoicePrompt(false)
-    setSettings(true)
+    setSettings('scope')
   }
   const reset = async () => {
     voice.shutdown()
@@ -245,7 +392,7 @@ export default function App() {
         <div className="handle" title="按住这里拖动窗口">
           <GripVertical size={16} />
           <Mark />
-          <strong>MiniSkydive-Go</strong>
+          <strong title="MiniSkydive-Go 1.0.0-rc.4">MiniSkydive-Go</strong>
         </div>
         <div className="window">
           <button
@@ -275,21 +422,52 @@ export default function App() {
           >
             <Minus size={17} />
           </button>
-          <button title="关闭" aria-label="关闭" className="close" onClick={() => Window.Close()}>
+          <button
+            title="收起到托盘"
+            aria-label="收起到托盘"
+            className="close"
+            onClick={() => Window.Close()}
+          >
             <X size={17} />
           </button>
         </div>
       </header>
 
-      {settings ? (
+      {settings === 'model' || settings === 'shortcuts' ? (
+        <ModelPanel
+          shortcuts={settings === 'shortcuts'}
+          savedKeys={(v) => {
+            sendHeld.current = v.send
+            void voice.refresh()
+            setSettings(false)
+          }}
+          close={() => setSettings(false)}
+          saved={(label) => {
+            setModel(label)
+            setTurns([])
+            setWatch(false)
+            setSettings(false)
+          }}
+        />
+      ) : settings ? (
         <Connect
+          task={pendingTask}
+          suspended={inTray}
+          askFirst={askFirst}
+          changeConfirmation={changeConfirmation}
+          editModel={() => setSettings('model')}
           model={model}
           current={source}
           close={() => setSettings(false)}
           select={async (item) => {
+            const task = pendingTask
+            const keepDraft = draft
             await reset()
+            setPendingTask('')
             setSource(item)
             setSettings(false)
+            if (item && task) void submit(task, 'text', undefined, item)
+            else setDraft(keepDraft)
           }}
         />
       ) : (
@@ -305,7 +483,7 @@ export default function App() {
               <span>
                 {source
                   ? (source.vision ? '视觉 · ' : '') + (source.tab.title || source.tab.origin)
-                  : '连接浏览器或桌面'}
+                  : '打开网页或使用桌面'}
               </span>
               <ChevronRight size={13} />
             </button>
@@ -329,22 +507,15 @@ export default function App() {
               <p>
                 {native
                   ? readDesktop
-                    ? '只读桌面，输入要观察的变化。'
-                    : '真实桌面操作，每步都需确认。'
+                    ? '想让我留意屏幕上的什么变化？'
+                    : askFirst
+                      ? '操作前我会先问你。'
+                      : '按 Esc 可以停止。'
                   : source
-                    ? '已选中网页，可以查看概况或输入任务。'
-                    : '先体验任务演示，或连接浏览器查看网页。'}
+                    ? '告诉我你想在这个网页上做什么。'
+                    : '直接输入任务，例如「帮我打开 YouTube」。'}
               </p>
               <div className="choices">
-                <button className="choice" onClick={() => submit('演示网页检查')}>
-                  <span className="tile">
-                    <MousePointer2 size={18} />
-                  </span>
-                  <span className="label">
-                    演示网页检查<small>快速执行、历史检索与结果复核</small>
-                  </span>
-                  <ArrowUpRight size={16} />
-                </button>
                 <button
                   className="choice"
                   onClick={() => (source && !native ? submit('查看页面概况') : connect())}
@@ -353,13 +524,13 @@ export default function App() {
                     <ScanLine size={18} />
                   </span>
                   <span className="label">
-                    {native ? '切换操作范围' : '查看页面概况'}
+                    {native ? '切换网页或桌面' : source ? '查看页面概况' : '打开网页或使用桌面'}
                     <small>
                       {native
-                        ? '选择浏览器或桌面权限'
+                        ? '选择要操作的网页或屏幕'
                         : source
-                          ? '只读统计当前网页的控件'
-                          : '选择已授权的浏览器标签页'}
+                          ? '只在这台电脑上查看，不发给 AI'
+                          : '输入网址，或选一个已打开的网页'}
                     </small>
                   </span>
                   <ArrowUpRight size={16} />
@@ -374,20 +545,37 @@ export default function App() {
                   <section className="reply">
                     <Mark />
                     <div className="body">
-                      {t.steps.length > 0 && (
-                        <div className="steps">
-                          <strong>{t.text.startsWith('演示') ? '离线演示' : '执行记录'}</strong>
+                      {(t.steps.length > 0 || t.replaced) && (
+                        <details className="steps" key={t.done ? 'history' : 'active'}>
+                          <summary>
+                            {!t.done && <LoaderCircle size={14} className="spin" />}
+                            <span>
+                              {t.replaced
+                                ? '已切换到新任务'
+                                : t.done
+                                  ? '执行记录'
+                                  : editing || paused
+                                    ? '已暂停'
+                                    : t.steps[t.steps.length - 1]}
+                            </span>
+                            {!t.done && !editing && !paused && !approval && (
+                              <Elapsed key={t.steps.length} />
+                            )}
+                            <ChevronRight className="more-steps" size={14} />
+                          </summary>
                           {t.steps.map((step, j) => (
                             <div key={j}>
                               {!t.done && j === t.steps.length - 1 ? (
                                 <LoaderCircle size={14} className="spin" />
+                              ) : t.failed && j === t.steps.length - 1 ? (
+                                <X size={14} className="step-error" />
                               ) : (
                                 <Check size={14} />
                               )}
                               {step}
                             </div>
                           ))}
-                        </div>
+                        </details>
                       )}
                       {!t.done && !t.steps.length && (
                         <span className="loading">
@@ -417,18 +605,29 @@ export default function App() {
               <strong>开启实时语音</strong>
               <p>
                 {voice.liveHost
-                  ? (!source?.vision || readDesktop
-                      ? '请先选择具备操作权限的目标并开启截图。'
-                      : '说话会打断当前任务。逐次确认后，将本次语音和连续画面发送到 ' + voice.liveHost + '。')
+                  ? !source?.vision || readDesktop
+                    ? '请先选择具备操作权限的目标并开启截图。'
+                    : '说话会打断当前任务。语音和画面会发给 ' + voice.liveHost + '。'
                   : voice.providers.asr
-                  ? '说话片段将发送到 ' +
-                    voice.providers.asr +
-                    ' 转写。说话会打断当前任务。半句可触发准备请求，分享画面和执行动作仍需确认，停顿后提交完整指令。'
-                  : '请先配置 MINISKYDIVE_ASR_URL 与 MINISKYDIVE_ASR_MODEL。'}
+                    ? '说话片段将发送到 ' +
+                      voice.providers.asr +
+                      ' 转写。说话会打断当前任务，停顿后开始执行。'
+                    : '请先填写语音识别地址和模型。'}
                 {(voice.providers.asr || voice.liveHost) && voice.providers.tts
                   ? '回复会发送到 ' + voice.providers.tts + ' 朗读。'
                   : ''}
               </p>
+              {!voice.liveHost && !voice.providers.asr && (
+                <button
+                  className="primary"
+                  onClick={() => {
+                    setVoicePrompt(false)
+                    setSettings('shortcuts')
+                  }}
+                >
+                  设置语音识别
+                </button>
+              )}
               {(voice.liveHost ? source?.vision && !readDesktop : voice.providers.asr) && (
                 <button
                   className="primary"
@@ -445,7 +644,7 @@ export default function App() {
           )}
           {approval && (
             <div className="approval" role="alert">
-              <strong>需要你的确认</strong>
+              <strong>请确认</strong>
               {approval.preview && (
                 <img className="preview" src={approval.preview} alt="桌面画面与本次操作目标" />
               )}
@@ -470,10 +669,10 @@ export default function App() {
                 aria-label="任务"
                 placeholder={
                   busy
-                    ? '输入新任务，按 Enter 中断并替换'
+                    ? '想改主意？输入新要求，按回车发送'
                     : watch || readDesktop
                       ? '观察条件，例如「有新结果时提醒我」'
-                      : '输入任务，例如「演示网页检查」'
+                      : '输入你想做的事'
                 }
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
@@ -485,7 +684,16 @@ export default function App() {
                 }}
               />
               <div className="tools">
-                <button title="连接设置" aria-label="连接设置" disabled={busy} onClick={connect}>
+                <button
+                  title="设置"
+                  aria-label="设置"
+                  disabled={busy}
+                  onClick={() => {
+                    voice.shutdown()
+                    setVoicePrompt(false)
+                    setSettings('model')
+                  }}
+                >
                   <Settings2 size={18} />
                 </button>
                 <button
@@ -507,34 +715,31 @@ export default function App() {
                     <Eye size={18} />
                   </button>
                 )}
-                {busy &&
-                  !approval &&
-                  ((source && model) || turns[turns.length - 1]?.text.startsWith('演示')) && (
-                    <button
-                      title={paused ? '继续' : '暂停'}
-                      aria-label={paused ? '继续' : '暂停'}
-                      onClick={async () => {
-                        const id = job.current
-                        if (id && (await Pause(id, !paused)) && job.current === id)
-                          setPaused(!paused)
-                      }}
-                    >
-                      {paused ? <Play size={17} /> : <PauseIcon size={17} />}
-                    </button>
-                  )}
+                {busy && !editing && !approval && source && model && (
+                  <button
+                    title={paused ? '继续' : '暂停'}
+                    aria-label={paused ? '继续' : '暂停'}
+                    onClick={async () => {
+                      const id = job.current
+                      if (id && (await Pause(id, !paused)) && job.current === id) setPaused(!paused)
+                    }}
+                  >
+                    {paused ? <Play size={17} /> : <PauseIcon size={17} />}
+                  </button>
+                )}
                 <span className="mode">
                   <i />
                   {watch
                     ? '只读观察'
-                    : busy && paused
+                    : busy && (paused || editing)
                       ? '已暂停'
-                      : model || (source ? '只读模式' : '离线演示')}
+                      : model || '未设置模型'}
                 </span>
                 {busy ? (
                   <>
                     {draft.trim() && (
                       <button className="replace" onClick={() => submit(draft)}>
-                        中断并替换
+                        发送新要求
                       </button>
                     )}
                     <button className="send stop" onClick={stop} title="停止" aria-label="停止">

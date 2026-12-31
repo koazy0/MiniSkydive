@@ -23,6 +23,10 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`PRAGMA busy_timeout = 3000;
+ CREATE TABLE IF NOT EXISTS shortcuts (
+ id INTEGER PRIMARY KEY CHECK (id=1), wake TEXT NOT NULL, talk TEXT NOT NULL,
+ send INTEGER NOT NULL, address TEXT NOT NULL, model TEXT NOT NULL, protected BLOB
+ );
  CREATE TABLE IF NOT EXISTS preferences (
   id INTEGER PRIMARY KEY CHECK (id=1),
   cdp_port INTEGER NOT NULL CHECK (cdp_port BETWEEN 1024 AND 65535)

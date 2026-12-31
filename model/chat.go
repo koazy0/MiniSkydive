@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Go adaptation of MiG-NJU/MiniSkydive llm/client.py. See NOTICE.
 
-// Package model implements an OpenAI-compatible chat completions client.
+// Package model provides streaming and review clients for three HTTP protocols.
 // It is provider-agnostic and only uses an explicitly supplied endpoint.
 package model
 
@@ -22,9 +22,11 @@ import (
 )
 
 type Client struct {
-	endpoint, host, model, token string
-	http                         *http.Client
-	dialect                      string
+	fastMaxTokens, reflectMaxTokens int
+	protocol                        Protocol
+	endpoint, host, model, token    string
+	http                            *http.Client
+	dialect                         string
 }
 
 // Host is shown to the user before sending any page content.
@@ -36,8 +38,9 @@ func New(base, name, token string) (*Client, error) {
 		return nil, errors.New("请配置模型名称和内网模型地址，例如 https://llm.example.internal/v1")
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
-	return &Client{endpoint: u.String(), host: u.Scheme + "://" + u.Host, model: strings.TrimSpace(name), token: token,
-		http: &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{Proxy: nil, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second},
+	return &Client{fastMaxTokens: DefaultFastMaxTokens, reflectMaxTokens: DefaultReflectMaxTokens,
+		endpoint: u.String(), host: u.Scheme + "://" + u.Host, model: strings.TrimSpace(name), token: token,
+		http: &http.Client{Timeout: 3 * time.Minute, Transport: &http.Transport{Proxy: nil, ResponseHeaderTimeout: 150 * time.Second, IdleConnTimeout: 30 * time.Second},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
@@ -49,17 +52,22 @@ type message struct {
 }
 
 type response struct {
-	Choices []struct {
-		Delta   message `json:"delta"`
-		Message message `json:"message"`
-		Finish  string  `json:"finish_reason"`
-	} `json:"choices"`
+	Choices []choice        `json:"choices"`
+	Error   json.RawMessage `json:"error"`
+}
+type choice struct {
+	Delta   message `json:"delta"`
+	Message message `json:"message"`
+	Finish  string  `json:"finish_reason"`
 }
 
 func (c *Client) request(ctx context.Context, state agent.State, stream bool) (io.ReadCloser, error) {
 	return c.call(ctx, state, stream, 0, "", false)
 }
 func (c *Client) call(ctx context.Context, state agent.State, fast bool, limit int, rescue string, retried bool) (io.ReadCloser, error) {
+	if c.protocol == Responses || c.protocol == Anthropic {
+		state.Media = nil
+	}
 	media := &uploads{cache: state.Media}
 	payload, err := c.encode(state, fast, limit, rescue, media)
 	if err != nil {
@@ -73,12 +81,16 @@ func (c *Client) call(ctx context.Context, state agent.State, fast bool, limit i
 	if state.Media != nil {
 		req.Header.Set("X-SkyDive-Session-Id", state.Media.ID)
 	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
+	c.headers(req)
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("模型请求失败: %w", err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.New("等了 150 秒，模型服务还没响应。请稍后再试。")
+		}
+		return nil, errors.New("连不上模型服务，请检查服务地址和网络。")
 	}
 	if state.Media != nil && res.StatusCode == http.StatusConflict && !retried {
 		var miss struct {
@@ -90,8 +102,10 @@ func (c *Client) call(ctx context.Context, state agent.State, fast bool, limit i
 		return c.call(ctx, state, fast, limit, rescue, true)
 	}
 	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
-		return nil, fmt.Errorf("模型服务返回 HTTP %d", res.StatusCode)
+		defer res.Body.Close()
+		stop := time.AfterFunc(2*time.Second, func() { _ = res.Body.Close() })
+		defer stop.Stop()
+		return nil, requestFailure(res, c.protocol)
 	}
 	if state.Media != nil {
 		state.Media.Record(media.keys)
@@ -111,7 +125,7 @@ func (c *Client) Stream(ctx context.Context, s agent.State, yield func(string) e
 	deltas := make(chan string, 32)
 	result := make(chan error, 1)
 	go func() {
-		err := readStream(body, func(chunk string) error {
+		err := c.streamText(body, func(chunk string) error {
 			select {
 			case deltas <- chunk:
 				return nil
@@ -154,10 +168,16 @@ func readStream(body io.Reader, yield func(string) error) error {
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
 			return errors.New("模型流格式错误")
 		}
+		if len(event.Error) != 0 && string(event.Error) != "null" {
+			return errors.New(problem(event.Error, Chat))
+		}
 		if len(event.Choices) == 0 {
 			continue
 		}
 		part := event.Choices[0]
+		if part.Finish == "length" {
+			return agent.ErrOutputLimit
+		}
 		if part.Finish != "" && part.Finish != "stop" {
 			return fmt.Errorf("流式输出未完成: %s", part.Finish)
 		}

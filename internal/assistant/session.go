@@ -105,39 +105,44 @@ func (s *Service) execute(ctx context.Context, r *request, goal string, port int
 		source = agent.Watch
 	}
 	scope := scope{port, tab.ID, tab.Origin, vision, archive}
-	purpose := "处理任务"
+	task := "可以开始吗？"
 	if source == agent.Partial {
-		purpose = "在说话期间尝试一步准备，实际动作仍需确认"
+		task = "你说话时，我可以先准备下一步吗？操作前还会问你。"
 	}
 	if source == agent.Watch {
-		purpose = "只读观察变化并提醒，最长 4 分钟"
+		task = "要我帮你留意变化吗？最多看 4 分钟。"
 	}
-	info := "本次指令、站点、控件与提示文字，以及同一会话历史。"
+	location := tab.Origin
+	info := "我会把你的要求、这段对话、网址、网页标题、按钮和输入框等信息发给 AI。"
 	if vision {
-		info += "包括当前标签页可见区域截图，可能含有敏感内容。"
+		info += "还会发送这个网页的截图。"
 	}
 	if native {
-		info = "将连续采集所有显示器的可见画面，包括其他应用。截图、指令和同会话历史将发送至模型。请先关闭敏感内容。"
+		location = "Windows 桌面"
+		info = "我会把你的要求、这段对话和所有屏幕的连续截图发给 AI。请先藏好私人信息。"
 		if source == agent.Watch {
-			info += "本次只读，不操作系统鼠标。"
+			info += "我只看，不操作。"
 		} else {
-			info += "逐次确认后可临时标注、操作鼠标及键盘、打开 HTTP(S) 网页或启动白名单内应用（如浏览器、记事本和画图）。按 Esc 停止。"
+			info += "点击、输入、画标记、打开网页或应用前，都会先问你。按 Esc 可停止。"
 		}
 	}
 	if archive {
-		info += "本次操作、复核和页面记录将以明文存入本机 history.db。"
+		info += "操作和网页记录会保存在这台电脑上，不加密。"
 		if strings.TrimSpace(os.Getenv("MINISKYDIVE_HISTORY_KEY")) != "" {
-			info += "已启用记忆恢复。允许向模型发送同一记忆名称、站点和模型配置下的历史内容，可能包含上次会话的截图。"
+			info += "AI 也能看到之前保存的对话和截图。"
 		}
 	}
 	useLive := s.live != nil && vision && (source == agent.Text || r.voice != nil)
 	if useLive {
-		info += " 实时模型 " + s.live.Host() + " 将接收任务和连续画面。"
+		info += " 实时服务 " + s.live.Host() + " 也会收到任务和连续截图。"
 		if r.voice != nil {
-			info += " 同时发送这次语音。"
+			info += "还会收到这次语音。"
 		}
 	}
-	question := fmt.Sprintf("%s\n允许发送到 %s（%s）以%s？\n%s", tab.Origin, s.client.Host, s.name, purpose, info)
+	if strings.HasPrefix(s.client.Host, "http://") {
+		info += "当前连接未加密。"
+	}
+	question := fmt.Sprintf("%s\n%s\n%s\n%s · %s", task, location, info, s.name, s.client.Host)
 	if err := s.confirm(ctx, r, question); err != nil {
 		return Reply{}, err
 	}
@@ -147,6 +152,7 @@ func (s *Service) execute(ctx context.Context, r *request, goal string, port int
 		if err != nil {
 			return Reply{}, err
 		}
+		screen.PrepareLaunch(goal)
 		stop := screen.WatchEscape(ctx, r.cancel)
 		defer stop()
 		target = screen
@@ -169,6 +175,12 @@ func (s *Service) execute(ctx context.Context, r *request, goal string, port int
 	r.session = session
 	s.mu.Unlock()
 	h.Approve = func(ctx context.Context, f agent.Frame, a agent.Action) error {
+		if r.automatic {
+			if err := a.Validate(f); err != nil {
+				return err
+			}
+			return s.confirm(ctx, r, "")
+		}
 		if native {
 			if a.Ink != nil {
 				return s.confirm(ctx, r, "Windows 临时标注 · "+a.String(), desktop.Preview(f, a))

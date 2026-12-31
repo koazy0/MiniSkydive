@@ -12,6 +12,8 @@ import (
 
 type native struct{ handle uintptr }
 
+func (n *native) configureLaunch(string) ([]string, string) { return nil, "" }
+
 func (n *native) escape() bool { return false }
 func (n *native) grab(context.Context) (monitor, error) {
 	return monitor{}, errors.New("Windows capture required")

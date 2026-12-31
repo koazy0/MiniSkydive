@@ -23,6 +23,8 @@ Modifications in this distribution
   local confirmation, bounded SQLite retention and session cleanup.
   The Go edition adds a Wails interface, CDP controls,
   driver-specific capability limits, confirmations, and optional SQLite.
+  The 0.10 preview adds Responses and Messages transports, model
+  preferences, YAML configuration and a browser-only command-line client.
   tools/import-prompts.mjs records the individual upstream source blob IDs.
 
 This independent port is not an official release by MiG-NJU.

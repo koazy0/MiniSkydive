@@ -11,8 +11,8 @@ import (
 
 	"miniskydive-go/agent/vision"
 	"miniskydive-go/internal/audio"
+	"miniskydive-go/internal/modelconfig"
 	"miniskydive-go/internal/wire"
-	"miniskydive-go/model"
 )
 
 func main() {
@@ -22,7 +22,7 @@ func main() {
 	if len(token) < 24 {
 		log.Fatal("set MINISKYDIVE_SESSION_TOKEN (at least 24 characters)")
 	}
-	m, err := model.FromEnvironment()
+	m, err := modelconfig.Gateway()
 	if err != nil {
 		log.Fatal(err)
 	}

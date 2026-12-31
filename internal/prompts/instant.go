@@ -56,6 +56,13 @@ func Instant(text, target string, partial bool) (string, string) {
 	if !partial || destructive.MatchString(text) || !open.MatchString(text) {
 		return "", ""
 	}
+	if target == "windows" {
+		if browser, site := DirectOpen(text); site != "" {
+			return "open_url", site
+		} else if browser != "" {
+			return "open_app", browser
+		}
+	}
 	for _, m := range sites {
 		if m.pattern.MatchString(text) {
 			return "open_url", m.value

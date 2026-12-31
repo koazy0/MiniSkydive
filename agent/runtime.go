@@ -95,12 +95,17 @@ func (b *burst) reason(r result, step int, c Config) string {
 
 func (s *Session) run(ctx context.Context, goal string, source Source, m Model, w *watcher, h Hooks) (string, error) {
 	st := State{Goal: goal, Source: source}
+	if source == Text || source == Voice {
+		st.flow.replaced = s.interrupted
+		s.interrupted = false
+	}
 	st.flow.ratio = h.ChangeRatio
 	st.flow.toolEnabled = h.Tool != nil && source != Partial && source != Watch
 	archive := map[int]Frame{}
 	var block burst
 	var answer string
 	var hadGUI bool
+	var triedFocusRecovery bool
 	_, realtime := m.(interface{ RealtimeTurn() })
 	probe := source == Partial || source == Watch
 	for step := 1; step <= s.config.MaxSteps; step++ {
@@ -137,14 +142,19 @@ func (s *Session) run(ctx context.Context, goal string, source Source, m Model, 
 		if h.Event != nil {
 			h.Event(Event{Type: "frame.captured", Step: step, Time: f.At, Seq: f.Seq})
 		}
-		if !probe {
-			h.report(fmt.Sprintf("快速执行 · 第 %d 步 · %d 个控件", step, len(f.Controls)))
-		}
 		var in State
 		var fast FastModel = m
 		instant := ""
 		if step == 1 && source != Watch && !realtime {
 			op, value := prompts.Instant(goal, s.config.TargetPlatform, source == Partial)
+			if source == Text && f.Origin == "windows-desktop" && f.AllowLaunch {
+				browser, site := prompts.DirectOpen(goal)
+				if site != "" && WebURL(site) {
+					op, value = "open_url", site
+				} else if browser != "" {
+					op, value = "open_app", browser
+				}
+			}
 			action := Action{Op: op, Value: value}
 			canClear := op == "clear"
 			canLaunch := (op == "open_app" || op == "open_url") && action.Validate(f) == nil
@@ -162,6 +172,13 @@ func (s *Session) run(ctx context.Context, goal string, source Source, m Model, 
 			}
 		}
 		if instant == "" {
+			if !probe {
+				if len(f.JPEG) > 0 {
+					h.report(fmt.Sprintf("第 %d 步 · 正在查看屏幕", step))
+				} else {
+					h.report(fmt.Sprintf("第 %d 步 · 正在查看网页", step))
+				}
+			}
 			s.negotiate(ctx, m, f)
 			if ctx.Err() != nil {
 				return "", ctx.Err()
@@ -185,6 +202,38 @@ func (s *Session) run(ctx context.Context, goal string, source Source, m Model, 
 		}
 		if ctx.Err() != nil {
 			err = ctx.Err()
+		}
+		if errors.Is(err, ErrOutputLimit) && !probe && !realtime {
+			switch {
+			case len(r.lines) == 0 && !st.flow.shortResponse && step < s.config.MaxSteps:
+				// Discard the partial command. The next step observes the target
+				// again and uses a new decoder with the same configured cap.
+				st.flow.shortResponse = true
+				st.Motion = nil
+				h.report("模型回复太长，正在重试")
+				continue
+			case r.changed || r.overlay:
+				// Complete commands can execute before SSE finishes. Commit them
+				// once, then review the post-action frame instead of replaying.
+				r.stateNote = "# state: Output truncated after execution. Check the current result. Do not repeat the action."
+				r.escalated = true
+				h.report("已操作，正在核对结果")
+				err = nil
+			}
+		}
+		if errors.Is(err, ErrInputFocus) && f.Origin == "windows-desktop" && !probe && !triedFocusRecovery && step < s.config.MaxSteps {
+			// No input was sent. Discard the failed stream and request one new
+			// observation. Never replay the previous click, text or Enter.
+			triedFocusRecovery = true
+			// Clicking the same field after focus loss is not an action
+			// loop. Keep the burst and overall task limits intact.
+			block.signatures = nil
+			st.flow.refocus = true
+			st.flow.pointer = nil
+			st.flow.previous = "Keyboard input blocked. No keys sent."
+			st.Motion = nil
+			h.report("正在重新找输入框")
+			continue
 		}
 		if errors.Is(err, ErrStale) {
 			st.flow.pointer = nil
@@ -230,6 +279,8 @@ func (s *Session) run(ctx context.Context, goal string, source Source, m Model, 
 		}
 		s.commit(in, reply)
 		st.flow.fromPlanner = false
+		st.flow.refocus = false
+		st.flow.shortResponse = false
 		st.flow.warning = ""
 		st.flow.recall = false
 		st.flow.actions = append(st.flow.actions, r.executed...)
@@ -351,6 +402,9 @@ func (s *Session) fast(ctx context.Context, in State, m FastModel, w *watcher, h
 		if len(r.lines) >= 256 {
 			return ErrSyntax
 		}
+		if in.flow.refocus && !r.changed && a.Op != "click" {
+			return ErrInputFocus
+		}
 		if r.ended || r.noop || r.escalated || (r.changed || r.overlay && a.Ink == nil) && a.Op != "done" && a.Op != "say" {
 			if realtime {
 				// Drain trailing deltas to the provider's turn boundary before the next request.
@@ -435,7 +489,7 @@ func (s *Session) fast(ctx context.Context, in State, m FastModel, w *watcher, h
 					r.pointer = a.End
 				}
 			}
-			h.report("已执行 " + a.Op)
+			h.report(actionProgress(a, in.Page))
 		}
 		s.detail(ctx, "action", raw, Frame{}, h)
 		r.lines = append(r.lines, raw)

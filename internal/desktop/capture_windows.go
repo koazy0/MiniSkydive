@@ -30,10 +30,12 @@ var (
 )
 
 type native struct {
+	browser  string
 	handle   uintptr
 	selected uintptr
 	focus    uintptr
 	pid      uint32
+	refocus  bool
 }
 
 type bitmapInfo struct {

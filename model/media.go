@@ -32,6 +32,9 @@ func (c *Client) get(ctx context.Context, url string, auth bool, out any) bool {
 	return res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(out) == nil
 }
 func (c *Client) contextLimit(ctx context.Context, other string) int {
+	if c.protocol == Responses || c.protocol == Anthropic {
+		return 0
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var response struct {
@@ -72,6 +75,9 @@ func (g *Gateway) ContextLimit(ctx context.Context) int {
 	return c.ContextLimit(ctx)
 }
 func (c *Client) ImageDedup(ctx context.Context) bool {
+	if c.protocol == Responses || c.protocol == Anthropic {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	root := strings.TrimSuffix(strings.TrimSuffix(c.endpoint, "/chat/completions"), "/v1")
@@ -120,7 +126,7 @@ func (g *Gateway) ReleaseMedia(ctx context.Context, key string) {
 
 // Best effort as in upstream. Never forward the token to redirects.
 func (c *Client) ReleaseMedia(ctx context.Context, key string) {
-	if !sessionKey.MatchString(key) {
+	if c.protocol == Responses || c.protocol == Anthropic || !sessionKey.MatchString(key) {
 		return
 	}
 	root := strings.TrimSuffix(strings.TrimSuffix(c.endpoint, "/chat/completions"), "/v1")

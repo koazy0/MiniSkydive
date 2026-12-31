@@ -35,6 +35,8 @@ type driver interface {
 
 type Target struct {
 	backend  driver
+	apps     []string
+	browser  string
 	drive    bool
 	last     monitor
 	emission vision.Emission
@@ -45,6 +47,16 @@ func Open(handle uintptr, drive bool) (*Target, error) {
 		return nil, errors.New("无法定位助手窗口，已停止桌面采集")
 	}
 	return &Target{backend: &native{handle: handle}, drive: drive}, nil
+}
+
+// PrepareLaunch resolves available commands once per task, never per frame.
+func (t *Target) PrepareLaunch(goal string) {
+	if !t.drive {
+		return
+	}
+	if n, ok := t.backend.(*native); ok {
+		t.apps, t.browser = n.configureLaunch(goal)
+	}
 }
 
 func (t *Target) WatchEscape(ctx context.Context, cancel context.CancelFunc) func() {
@@ -101,7 +113,7 @@ func (t *Target) capture(ctx context.Context, force bool) (agent.Frame, bool, er
 		return agent.Frame{}, false, err
 	}
 	t.last = m
-	frame := agent.Frame{AllowLaunch: t.drive, Origin: Origin, Title: "Windows 虚拟桌面", Revision: key, Width: b.Dx(), Height: b.Dy(), Grid: &grid, Mask: vision.Windows, At: now, JPEG: buf.Bytes()}
+	frame := agent.Frame{AllowLaunch: t.drive, LaunchApps: t.apps, BrowserName: t.browser, Origin: Origin, Title: "Windows 虚拟桌面", Revision: key, Width: b.Dx(), Height: b.Dy(), Grid: &grid, Mask: vision.Windows, At: now, JPEG: buf.Bytes()}
 	return frame, true, ctx.Err()
 }
 

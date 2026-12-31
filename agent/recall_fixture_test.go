@@ -6,12 +6,12 @@ import (
 	"time"
 )
 
-// Demo implements the same ports as the LAN model and browser. It checks the
+// recallFixture implements the same ports as the LAN model and browser. It checks the
 // post-action state and the recalled record rather than announcing success on a timer.
-type Demo struct{ stage int }
+type recallFixture struct{ stage int }
 
-func (d *Demo) Observe(ctx context.Context) (Frame, error) {
-	f := Frame{Origin: "demo", Title: "离线测试页"}
+func (d *recallFixture) Observe(ctx context.Context) (Frame, error) {
+	f := Frame{Origin: "test", Title: "离线测试页"}
 	switch d.stage {
 	case 0:
 		f.Status = "等待检查"
@@ -26,7 +26,7 @@ func (d *Demo) Observe(ctx context.Context) (Frame, error) {
 	return f, ctx.Err()
 }
 
-func (d *Demo) Execute(ctx context.Context, f Frame, a Action) error {
+func (d *recallFixture) Execute(ctx context.Context, f Frame, a Action) error {
 	if a.Op != "click" || a.Target != d.stage+1 || d.stage > 1 {
 		return ErrSyntax
 	}
@@ -37,7 +37,7 @@ func (d *Demo) Execute(ctx context.Context, f Frame, a Action) error {
 	return nil
 }
 
-func (d *Demo) Stream(ctx context.Context, s State, yield func(string) error) error {
+func (d *recallFixture) Stream(ctx context.Context, s State, yield func(string) error) error {
 	var chunks []string
 	switch s.Page.Status {
 	case "等待检查":
@@ -47,7 +47,7 @@ func (d *Demo) Stream(ctx context.Context, s State, yield func(string) error) er
 	case "检查通过":
 		chunks = []string{"escalate \"比对连接状态与最终结果\"\n"}
 	default:
-		return errors.New("无法识别演示页面")
+		return errors.New("无法识别测试状态")
 	}
 	for _, chunk := range chunks {
 		if err := sleep(ctx, 360*time.Millisecond); err != nil {
@@ -60,7 +60,7 @@ func (d *Demo) Stream(ctx context.Context, s State, yield func(string) error) er
 	return nil
 }
 
-func (d *Demo) Review(ctx context.Context, s State) (Decision, error) {
+func (d *recallFixture) Review(ctx context.Context, s State) (Decision, error) {
 	if err := sleep(ctx, 400*time.Millisecond); err != nil {
 		return Decision{}, err
 	}
@@ -73,5 +73,5 @@ func (d *Demo) Review(ctx context.Context, s State) (Decision, error) {
 	if len(s.Retrieved) != 2 || s.Retrieved[0].Frame.Status != "已连接" || s.Retrieved[1].Frame.Status != "检查通过" {
 		return Decision{}, errors.New("未检索到前两步的状态")
 	}
-	return Decision{Complete: true, Plan: `say "已核对两次点击后的状态，先是「已连接」，然后是「检查通过」。演示使用内存页面和模拟模型。"`}, nil
+	return Decision{Complete: true, Plan: `say "检查通过"`}, nil
 }

@@ -1,10 +1,10 @@
-# MiniSkydive-Go 0.6.0 本机 CDP 测试
+# MiniSkydive-Go 本机 CDP 测试
 
 测试工具直接通过 CDP 连接新启动的 Chrome。它给每次测试分配临时用户目录和随机回环端口，只使用该目录里的 DevToolsActivePort。不会读取日常浏览器的标签页、扩展或登录状态。正常退出时关闭该测试实例，清理临时配置。无需安装 ChromeDriver、插件或另一套浏览器。
 
 ## 先跑默认自检
 
-在 Windows 压缩包的解压目录，或源码仓库的 `bin` 目录打开 PowerShell。
+先在仓库根目录按下文的「从源码回归」编译 CDPLab，再进入 `bin` 目录。
 
 ```powershell
 .\MiniSkydive-CDPLab.exe
@@ -31,7 +31,7 @@
 
 ## 用内网模型验证固定任务
 
-显式传入 `-model` 才会调用已有的模型配置。模型地址、名称和可选鉴权从当前进程的 `MINISKYDIVE_BASE_URL`、`MINISKYDIVE_MODEL`、`MINISKYDIVE_API_KEY` 读取。可选 `MINISKYDIVE_DIALECT` 和 `MINISKYDIVE_REFLECT_MODEL`。服务应支持流式 chat completions 和 JSON 复核响应。工具不会保存密钥。
+仅在传入 `-model` 时读取[模型配置](docs/configuration.md)，优先使用配置文件，文件不存在时读取环境变量。测试需要流式输出和 JSON 复核响应。
 
 ```powershell
 .\MiniSkydive-CDPLab.exe -model

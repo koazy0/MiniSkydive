@@ -25,7 +25,7 @@ func (s *Service) configureLive() {
 		s.live = c
 	}
 }
-func (s *Service) RealtimeHost() string { return s.live.Host() }
+func (s *Service) RealtimeHost() string { s.mu.Lock(); defer s.mu.Unlock(); return s.live.Host() }
 
 // AudioWorklet delivers complete 30ms blocks at 16 kHz. The real-time
 // providers share a 24 kHz input bus, independent of the optional ASR service.
@@ -48,12 +48,12 @@ func to24k(p []byte) []byte {
 // Buffer only the current utterance in RAM during the consent prompt.
 // A new ID can never append to an earlier request.
 func (s *Service) VoicePacket(id, encoded, phase string) bool {
-	if s.live == nil || id == "" || len(id) > 100 || len(encoded) > 16384 {
+	if id == "" || len(id) > 100 || len(encoded) > 16384 {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closing {
+	if s.closing || s.live == nil {
 		return false
 	}
 	input := s.pendingVoice

@@ -13,6 +13,7 @@ import (
 
 	"miniskydive-go/agent"
 	"miniskydive-go/internal/browser"
+	"miniskydive-go/internal/modelconfig"
 	"miniskydive-go/model"
 )
 
@@ -97,7 +98,7 @@ func (l *Lab) Verify(ctx context.Context, log io.Writer) error {
 // VerifyModel is opt-in. Only synthetic text is shared, and all real actions
 // are pinned to the test tab and a fixed three-step allowlist.
 func (l *Lab) VerifyModel(ctx context.Context, log io.Writer) error {
-	m, err := model.FromEnvironment()
+	m, err := modelconfig.Gateway()
 	if err != nil {
 		return err
 	}

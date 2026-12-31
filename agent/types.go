@@ -19,6 +19,8 @@ type Control struct {
 // Revision may contain a private URL, and never belongs on the wire or in the archive.
 type Frame struct {
 	AllowLaunch bool             `json:"-"`
+	LaunchApps  []string         `json:"-"`
+	BrowserName string           `json:"-"`
 	Grid        *vision.Grid     `json:"-"`
 	Mask        vision.Mask      `json:"-"`
 	Origin      string           `json:"origin"`
@@ -166,10 +168,13 @@ func (h Hooks) report(text string) {
 }
 
 var (
-	ErrStale  = errors.New("页面已变化，请重新观察")
-	ErrLimit  = errors.New("达到任务步数或工具调用上限")
-	ErrDenied = errors.New("未授权执行该动作")
-	errReview = errors.New("inspect result before accepting further input")
+	ErrOutputLimit = errors.New("模型还没说完就到达了输出上限。可以在高级设置里调高快速执行的上限。")
+	// ErrInputFocus is only returned before any keyboard input is dispatched.
+	ErrInputFocus = errors.New("没能选中输入框。操作网页时，可以切到「网页」模式再试。")
+	ErrStale      = errors.New("页面已变化，请重新观察")
+	ErrLimit      = errors.New("达到任务步数或工具调用上限")
+	ErrDenied     = errors.New("未授权执行该动作")
+	errReview     = errors.New("inspect result before accepting further input")
 )
 
 const MaxRounds = 36

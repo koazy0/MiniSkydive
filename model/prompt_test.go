@@ -37,7 +37,7 @@ func TestModesShareExactPrefixAndImages(t *testing.T) {
 		}
 		if stream {
 			old = data.Messages
-			if data.Max != 768 {
+			if data.Max != 4096 {
 				t.Fatal(data.Max)
 			}
 		} else {
@@ -46,7 +46,7 @@ func TestModesShareExactPrefixAndImages(t *testing.T) {
 					t.Fatal("unstable prefix")
 				}
 			}
-			if data.Max != 6144 {
+			if data.Max != 16384 {
 				t.Fatal(data.Max)
 			}
 		}

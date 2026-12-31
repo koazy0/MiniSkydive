@@ -24,6 +24,7 @@ type Session struct {
 	limitChecked, mediaChecked bool
 	initialRecorded            bool
 	lastInstant                map[string]bool
+	interrupted                bool
 	activeWatches              []string
 	watchGoal                  string
 	archiveMu                  sync.Mutex
@@ -149,6 +150,7 @@ func (s *Session) Submit(parent context.Context, goal string, source Source, m M
 	if reset {
 		s.activeWatches = nil
 		s.lastInstant = nil
+		s.interrupted = false
 	}
 	h.notify("input.accepted", 0, string(source))
 	if source != Watch && source != Partial && source != Probe {
@@ -158,6 +160,7 @@ func (s *Session) Submit(parent context.Context, goal string, source Source, m M
 	defer func() {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrDenied) {
 			if source != Partial {
+				s.interrupted = errors.Is(err, context.Canceled) && (source == Text || source == Voice)
 				s.rememberStop()
 				s.detail(context.WithoutCancel(ctx), "task.stopped", err.Error(), Frame{}, h)
 			}

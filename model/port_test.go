@@ -32,11 +32,11 @@ func TestRescueKeepsUserImageAndRoleOrder(t *testing.T) {
 		}
 		reply := `{"choices":[{"finish_reason":"length","message":{"reasoning_content":"almost finished","content":""}}]}`
 		if calls == 1 {
-			if decoded.Max != 6144 || decoded.Options.Mode != "thinking" {
+			if decoded.Max != 16384 || decoded.Options.Mode != "thinking" {
 				t.Fatal(decoded.Max)
 			}
 		} else {
-			if decoded.Max != 512 || decoded.Options.Mode != "chat" || !strings.Contains(string(b), "almost finished") {
+			if decoded.Max != 16384 || decoded.Options.Mode != "chat" || !strings.Contains(string(b), "almost finished") {
 				t.Fatal("invalid rescue")
 			}
 			reply = `{"choices":[{"message":{"content":"{\"task_completed\":true,\"need_continue\":false,\"next_step\":\"\"}"}}]}`

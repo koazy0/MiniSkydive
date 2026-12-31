@@ -1,36 +1,53 @@
-# MiniSkydive-Go 0.9.0 架构对照
+# MiniSkydive-Go 架构
 
-上游定位到 [MiG-NJU/MiniSkydive · f64c032](https://github.com/MiG-NJU/MiniSkydive/tree/f64c0325d63e551028caa061f39ce9ee43fbe7ef/src/skydive_agent)。当前实现对齐核心任务循环，并提供 Windows 原生与 CDP 浏览器适配和可单独使用的本机会话协议。下面的“已实现”指源码路径和可运行的离线测试，CDP 已用独立 Chrome 测试，Windows 原生输入已用自有测试框验证，上游客户端仍需互联测试。
+`agent.Session` 负责一段对话里的任务调度、执行和复核。Windows 悬浮助手通过 Wails 直接调用它，命令行客户端复用网页执行器。需要让其他客户端提供画面、接收指令时，再单独启动 [WebSocket 服务](#本机协议入口)。
 
-更多对照与测试命令见 [移植记录](PORTING.md)。
+| 入口 | 读取和操作的对象 | 代码 |
+| --- | --- | --- |
+| Windows 悬浮助手 | Chrome、Edge 的标签页或 Windows 桌面 | [main.go](main.go) · [会话适配器](internal/assistant/session.go) |
+| 命令行客户端 | 通过 CDP 连接的单个标签页 | [cmd/miniskydive](cmd/miniskydive/main.go) |
+| WebSocket 服务 | 客户端上传的画面和音频，操作结果由客户端回传 | [cmd/brain](cmd/brain/main.go) · [会话协议](internal/wire) |
 
-## 一次任务怎样运行
+Go 移植所用的上游版本为 [MiG-NJU/MiniSkydive · f64c032](https://github.com/MiG-NJU/MiniSkydive/tree/f64c0325d63e551028caa061f39ce9ee43fbe7ef/src/skydive_agent)。历史对照见 [0.9 移植记录](PORTING.md)。
+
+## 任务执行流程
+
+会话同时处理观察和执行。等待模型回复或用户确认时，助手仍会观察页面变化。执行动作前，它会重新检查目标，避免把点击落在已经变化的页面上。
 
 ```mermaid
-flowchart LR
-    UI[悬浮助手] --> A[Wails 会话适配器]
-    W[本机协议客户端] --> B[WebSocket 会话适配器]
-    A --> S[agent.Session]
-    B --> S
-    S --> O[读取页面或画面]
-    O --> F[System 1 流式动作]
-    F --> P[增量解析与参数检查]
-    P --> G[动作授权与版本复查]
-    G --> X[CDP、Win32 或客户端回执]
-    X --> N[更新观察结果]
-    N -->|继续执行| F
-    N -->|完成、循环、升级或步数上限| R[System 2 复核]
-    R -->|历史检索| H[内存或 SQLite]
-    H --> R
-    R -->|新计划| O
+flowchart TD
+    S[agent.Session] --> O[读取页面或桌面]
+    O --> F[System 1 · 生成下一步动作]
+    F --> G[校验目标、参数和执行权限]
+    G --> X[执行动作并读取结果]
+    X -->|继续| F
+    X -->|可能完成或需要调整| R[System 2 · 复核]
+    R <-->|按需检索| H[内存或 SQLite]
+    R -->|调整计划| O
     R -->|完成或停止| E[返回结果]
-    M[共享消息前缀] --- F
-    M --- R
 ```
 
-从 [agent/demo.go](agent/demo.go) 开始最容易。演示的第一条 `click 1` 刻意分成两段发送。解析器等整行到齐才执行。第二次快推理能看到点击后的新页面，再选第二个按钮。第三步 `escalate` 请求复核。慢模型先查询 `recall_history turns 1-2`，再检查两个页面是否依次出现预期状态。
+1. [会话](agent/session.go)接收任务并启动[持续观察](agent/perception.go)。快速执行和深度复核共用系统提示与近期对话。
+2. [执行器](agent/runtime.go)逐条解析流式回复，检查参数、执行权限和画面版本，再通过 CDP、Win32 或已连接的客户端执行动作。
+3. 模型报告完成、反复执行相同动作、主动请求重新规划或达到步数上限时，进入[复核](agent/history.go)。复核结果决定是返回答案，还是带着新计划继续执行。
 
-## 上游模块与 Go 落点
+### 中途修改任务
+
+在悬浮助手中输入新要求时，前端会暂停当前任务。清空草稿后恢复执行，按回车则取消旧任务，等待它退出，再把新要求发到同一个操作目标。前端按任务 ID 过滤迟到的进度消息，避免旧任务的输出出现在新对话里。
+
+会话保留已执行的动作。新一轮会重新观察当前页面，并提示模型以最新要求为准。中断不会撤销已经发出的输入或提交。相关逻辑见 [App.tsx](frontend/src/App.tsx)、[session.go](agent/session.go) 和 [prompts.go](agent/prompts.go)。
+
+### 模型输出被截断时
+
+快速执行与深度复核有各自的[输出上限](docs/configuration.md#输出上限)。[协议适配器](model/protocol.go)会把 Chat Completions、Responses 和 Messages 的截断信号转换成同一类错误。
+
+- 如果还没收到完整动作，助手会丢弃不完整的指令。对于普通任务，助手会重新观察页面，再请求一次简短回复。
+- 如果动作已经发出，助手会记录这次操作，读取最新画面并交给模型复核，避免重复执行。
+- 如果复核结果被截断，助手会再次请求完整的 JSON。第二次仍被截断时，本次任务结束并报告错误。
+
+对应测试见 [执行与重试](agent/output_limit_test.go) 和 [三种协议的输出上限](model/limits_test.go)。
+
+## 上游模块与 Go 实现
 
 | 上游文件 | Go 文件 | 行为与边界 |
 |---|---|---|
@@ -44,19 +61,18 @@ flowchart LR
 | [audio](https://github.com/MiG-NJU/MiniSkydive/tree/f64c0325d63e551028caa061f39ce9ee43fbe7ef/src/skydive_agent/audio) | `internal/audio`、`frontend/src/vad.ts`、`useVoice.ts`、`internal/wire/media.go` | 能量检测、语音打断、分段转写，桌面可选朗读。两种入口均可在最终转写前进行半句准备。没有内置 ASR 权重和 Silero |
 | [actions/windows_executor.py](https://github.com/MiG-NJU/MiniSkydive/blob/f64c0325d63e551028caa061f39ce9ee43fbe7ef/src/skydive_agent/actions/windows_executor.py) | `internal/desktop`、`internal/browser`、`internal/wire/target.go` | GDI 采集虚拟桌面，SendInput 执行有限动作。独立服务只向协议客户端委托操作。网页标注使用画布，Windows 临时标注走独立图层 |
 
-## Go 设计选择
+## 扩展会话引擎
 
-- **策略模式**。`FastModel` 与 `Reflector` 可以各自替换。`Gateway` 把两个策略组合成运行时需要的 `Model`。默认复用同一实例，避免小模型网关额外部署。
-- **适配器模式**。观察和输入分别由 `FrameProvider`、`Executor` 定义。浏览器、Windows 桌面、协议对端和内存演示都实现 `Target`。接入新设备时实现两个方法即可，模型循环不依赖 Wails 或 CDP。
-- **命令模式**。文本先变成 `Action`，再经过语法检查、当前帧校验、用户确认与执行前复查。同一轮只允许一个实体输入，避免盲目连点。多个标注可连续输出。
-- **观察者模式**。`Hooks.Event` 发布任务、动作、复核、检索等事件，`Hooks.Step` 提供人可读的进度。只有 `Approve` 有权放行动作，缺省拒绝。
-- **存储接口**。`Archive` 负责长期记录与查询，`memory` 只管理下一次模型调用所用的前缀。默认不落盘。切换页面、设置或新会话会隔离旧记录。
+- **替换模型**　实现 `FastModel` 和 `Reflector`，分别提供流式动作和结构化复核结果。[Gateway](model/gateway.go) 默认让两者共用模型和 HTTP 连接池。
+- **接入设备**　实现 `Target` 的观察和执行方法。运行时只依赖页面状态与动作接口，网页和 Windows 桌面的实现分别位于 [internal/browser](internal/browser) 和 [internal/desktop](internal/desktop)。
+- **控制执行**　`Hooks.Approve` 决定动作是否放行，未提供时默认拒绝。Windows 客户端的自动执行和逐步确认共用同一套参数、目标和页面状态检查。
+- **记录进度**　`Hooks.Event` 发布任务、动作与复核事件，`Hooks.Step` 提供界面显示的进度文字。`Archive` 负责历史检索，`memory` 管理下一次请求携带的上下文。默认使用内存，网页模式可以选择保存到 SQLite。
 
 ## Windows 窗口和输入
 
 悬浮球、右侧白条与面板共用一个 HWND。`internal/float` 计算当前工作区内的逻辑坐标。球为 64×64，白条热区为 14×72。球和白条采用 WS_POPUP 以避开系统默认跟踪宽度。展开后恢复之前保存的窗口装饰位，保留置顶和其他实时状态。最小化期间不更新还原坐标。`Home` 和 `End` 只绑定于悬浮模式的 WebView。
 
-`internal/desktop` 把采集、坐标映射、输入与预览分开。GDI 转换函数支持从已授权的桌面或测试框的设备上下文读取像素。原生执行前校验用户修饰键、鼠标占用、显示几何和目标窗口。点击后短暂等待焦点稳定，保存目标 HWND、PID 和焦点子窗口。键盘发送前通过 GetGUIThreadInfo 核对焦点，无法验证时停止输入。部分网页或绘制式控件会共享 HWND，不能单靠该检查区分其中每一个文本框。
+`internal/desktop` 把采集、坐标映射、输入与预览分开。GDI 转换函数支持从已授权的桌面或测试框的设备上下文读取像素。原生执行前校验用户修饰键、鼠标占用、显示几何和目标窗口。点击后短暂等待焦点稳定，保存目标 HWND、PID 和焦点子窗口。键盘发送前通过 GetGUIThreadInfo 核对焦点。焦点不稳定时，普通任务可重新观察并尝试在原窗口内定位一次。窗口或进程已变化时停止输入。部分网页或绘制式控件会共享 HWND，不能单靠该检查区分其中每一个文本框。
 
 ## 浏览器采集与动作
 
@@ -85,7 +101,7 @@ flowchart LR
 
 ## 本机协议入口
 
-可独立编译 `go build -o bin/MiniSkydive-Brain.exe ./cmd/brain`。只在需要外部客户端时手动运行，依赖相同的模型环境变量。必须另设 `MINISKYDIVE_SESSION_TOKEN`，长度至少 24 个字符。客户端请求 `ws://127.0.0.1:8790/v1/session` 时使用 Bearer 令牌。服务限定 Host 且拒绝带 Origin 的请求。
+可独立编译 `go build -o bin/MiniSkydive-Brain.exe ./cmd/brain`。只在需要外部客户端时手动运行，读取相同的模型配置。必须另设 `MINISKYDIVE_SESSION_TOKEN`，长度至少 24 个字符。客户端请求 `ws://127.0.0.1:8790/v1/session` 时使用 Bearer 令牌。服务限定 Host 且拒绝带 Origin 的请求。
 
 | 方向 | 消息及作用 |
 |---|---|
@@ -125,11 +141,11 @@ OpenAI 风格会话以 24 kHz PCM16 输入，由服务端 VAD 判断发言边界
 
 ```powershell
 go test -count=1 ./...
-go test -v ./agent -run 'TestBurst|TestTaskReplacement|TestWatch|TestCommit|TestDemo'
+go test -v ./agent -run 'TestTaskReplacement|TestChangeSubject|TestWatch|TestCommit|TestFocus|TestOutputLimit'
 go test -count=15 ./internal/wire
 go test -v ./agent/vision ./internal/desktop ./cmd/arena-report
 go test -run '^$' -bench . -benchmem ./agent/vision
-node --test frontend/src/vad.test.mjs
+node --test frontend/src/vad.test.mjs frontend/src/hold.test.mjs
 .\test-cdp.cmd
 ```
 

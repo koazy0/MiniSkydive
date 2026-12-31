@@ -31,15 +31,17 @@ type Reply struct {
 }
 
 type request struct {
-	voice    *voiceInput
-	session  *agent.Session
-	id       string
-	cancel   context.CancelFunc
-	ticket   int
-	response chan bool
+	automatic bool
+	voice     *voiceInput
+	session   *agent.Session
+	id        string
+	cancel    context.CancelFunc
+	ticket    int
+	response  chan bool
 }
 
 type Service struct {
+	settings     modelState
 	live         *wire.RealtimeConfig
 	pendingVoice *voiceInput
 	window       func() uintptr
@@ -66,12 +68,13 @@ func New(emit func(Update)) *Service {
 }
 
 func WithWindow(emit func(Update), window func() uintptr) *Service {
-	s := New(emit)
-	s.window = window
+	s := &Service{emit: emit, window: window}
+	s.loadModel()
+	s.configureLive()
 	return s
 }
 
-func (s *Service) ModelName() string { return s.name }
+func (s *Service) ModelName() string { s.mu.Lock(); defer s.mu.Unlock(); return s.name }
 func (s *Service) Tabs(ctx context.Context, port int) ([]browser.Tab, error) {
 	return browser.List(ctx, port)
 }
@@ -84,6 +87,10 @@ func (s *Service) confirm(ctx context.Context, r *request, text string, preview 
 	if s.active != r {
 		s.mu.Unlock()
 		return context.Canceled
+	}
+	if r.automatic {
+		s.mu.Unlock()
+		return ctx.Err()
 	}
 	ch := make(chan bool, 1)
 	r.ticket++
@@ -127,6 +134,17 @@ func (s *Service) Stop(id string) {
 	}
 }
 
+// StopForTray ends screen sharing and input without discarding the session.
+// Unlike ServiceShutdown, the next task can start after the window is restored.
+func (s *Service) StopForTray() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pendingVoice = nil
+	if s.active != nil {
+		s.active.cancel()
+	}
+}
+
 func (s *Service) ServiceShutdown() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -144,9 +162,15 @@ func (s *Service) Ask(parent context.Context, id, text string, port int, tab bro
 }
 
 func (s *Service) Submit(parent context.Context, id, text string, port int, tab browser.Tab, vision, archive bool, mode string) (Reply, error) {
+	return s.SubmitTask(parent, id, text, port, tab, vision, archive, mode, false)
+}
+
+// SubmitTask binds the approval choice to this turn. Non-window clients keep
+// their own approval flow, even when the caller omits askFirst.
+func (s *Service) SubmitTask(parent context.Context, id, text string, port int, tab browser.Tab, vision, archive bool, mode string, askFirst bool) (Reply, error) {
 	source := agent.Source(mode)
 	if mode == "realtime_voice" {
-		if s.live == nil || !vision || tab.ID == desktop.ReadID {
+		if s.RealtimeHost() == "" || !vision || tab.ID == desktop.ReadID {
 			return Reply{}, errors.New("实时语音需要启用截图并选择可操作目标")
 		}
 		source = agent.Voice
@@ -160,7 +184,7 @@ func (s *Service) Submit(parent context.Context, id, text string, port int, tab 
 	}
 	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
 	defer cancel()
-	r := &request{id: id, cancel: cancel}
+	r := &request{id: id, cancel: cancel, automatic: s.window != nil && !askFirst}
 	s.mu.Lock()
 	if s.active != nil || s.closing {
 		s.mu.Unlock()
@@ -196,21 +220,12 @@ func (s *Service) Submit(parent context.Context, id, text string, port int, tab 
 	}}
 	if source != agent.Watch && source != agent.Partial {
 		switch text {
-		case "演示网页检查", "演示":
-			demo := &agent.Demo{}
-			hooks.Approve = func(ctx context.Context, _ agent.Frame, _ agent.Action) error { return ctx.Err() }
-			run := agent.NewSession(agent.Config{})
-			s.mu.Lock()
-			r.session = run
-			s.mu.Unlock()
-			msg, err := run.Submit(ctx, text, agent.Text, demo, demo, hooks)
-			return Reply{Message: msg}, err
 		case "查看页面概况", "查看页面标题", "统计页面控件":
 			if tab.Origin == desktop.Origin {
 				return Reply{Message: "桌面模式使用画面分析，请发送具体任务。"}, nil
 			}
 			if tab.ID == "" {
-				return Reply{Message: "请先选择一个本机浏览器标签页。"}, nil
+				return Reply{Message: "请先选一个网页。"}, nil
 			}
 			read, stop := context.WithTimeout(ctx, 8*time.Second)
 			defer stop()
@@ -222,10 +237,10 @@ func (s *Service) Submit(parent context.Context, id, text string, port int, tab 
 		}
 	}
 	if s.client == nil {
-		return Reply{Message: "模型未配置。可以先运行「演示网页检查」。接入内网模型的方法见 README。"}, nil
+		return Reply{Message: "请先点齿轮，填好模型设置。"}, nil
 	}
 	if tab.ID == "" {
-		return Reply{Message: "请先连接浏览器，选择要操作的网页。"}, nil
+		return Reply{Message: "请先选一个网页。"}, nil
 	}
 	return s.execute(ctx, r, text, port, tab, hooks, vision, archive, source)
 }

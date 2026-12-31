@@ -16,21 +16,23 @@ import (
 
 func (c *Client) reviewJSON(ctx context.Context, s agent.State, cleanup bool) (string, error) {
 	var rescue string
+	rescueLimit := min(512, c.reflectMaxTokens)
 	for attempt := 0; attempt < 2; attempt++ {
 		var body io.ReadCloser
 		var err error
 		if attempt == 0 {
 			body, err = c.request(ctx, s, false)
 		} else {
-			body, err = c.call(ctx, s, true, 512, rescue, false)
+			body, err = c.call(ctx, s, true, rescueLimit, rescue, false)
 		}
 		if err != nil {
 			return "", err
 		}
-		var r response
-		err = json.NewDecoder(io.LimitReader(body, 256<<10)).Decode(&r)
+		r, err := c.decodeReview(body)
 		body.Close()
-		if err != nil {
+		if errors.Is(err, agent.ErrOutputLimit) {
+			r = response{Choices: []choice{{Finish: "length"}}}
+		} else if err != nil {
 			return "", err
 		}
 		if len(r.Choices) != 1 {
@@ -38,6 +40,18 @@ func (c *Client) reviewJSON(ctx context.Context, s agent.State, cleanup bool) (s
 		}
 		choice := r.Choices[0]
 		text := strings.TrimSpace(choice.Message.Content)
+		if choice.Finish == "length" {
+			if attempt != 0 {
+				return "", errors.New("模型复核时达到了输出上限。可以在高级设置里调高深度推理的上限。")
+			}
+			// A truncated object is never a valid confirmation. Keep the
+			// configured review budget even if only reasoning was returned.
+			rescueLimit = c.reflectMaxTokens
+			if text != "" || (choice.Message.ReasoningContent == "" && choice.Message.Reasoning == "") {
+				rescue = "The last response exceeded the output limit. Return only one concise complete JSON object in the requested schema. Omit commentary."
+				continue
+			}
+		}
 		if text == "" && attempt == 0 && (choice.Finish == "length" || choice.Finish == "stop" || choice.Finish == "") {
 			excerpt := choice.Message.ReasoningContent
 			if excerpt == "" {
@@ -139,6 +153,9 @@ func (g *Gateway) CleanupWatches(ctx context.Context, s agent.State) (agent.Clea
 }
 
 func (c *Client) warm(ctx context.Context, s agent.State, fast bool) error {
+	if c.protocol == Responses || c.protocol == Anthropic {
+		return nil
+	}
 	u, _ := url.Parse(c.endpoint)
 	if u != nil && strings.EqualFold(u.Hostname(), "api.deepseek.com") {
 		return nil

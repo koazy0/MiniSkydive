@@ -272,9 +272,7 @@ textarea::placeholder {
 .tools,
 .mode,
 .loading,
-.steps div,
-.connection,
-.address {
+.steps div {
   display: flex;
   align-items: center;
 }
@@ -372,11 +370,19 @@ article {
 .steps {
   margin-bottom: 12px;
 }
+.steps summary{display:flex;align-items:center;gap:7px;cursor:pointer;list-style:none}
+.steps summary span{flex:1;min-width:0;overflow-wrap:anywhere}
+.steps summary svg{flex-shrink:0}
+.steps summary .more-steps{color:#697896}
+.steps[open] .more-steps{transform:rotate(90deg)}
+.steps[open] summary{padding-bottom:7px;border-bottom:1px solid var(--line)}
 .steps div,
 .loading {
   gap: 8px;
   margin-top: 5px;
 }
+.steps small { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.steps .step-error { color: #be3642; }
 .steps svg {
   color: #128476;
 }
@@ -414,34 +420,60 @@ h3,
   font-weight: 600;
   margin: 21px 0 8px;
 }
-.connection {
-  gap: 8px;
+.task-preview {
+  margin: 6px 0 12px; padding: 10px 12px; border-radius: 12px;
+  background: #eaf0ff; color: #244787; overflow-wrap: anywhere;
+  max-height: 75px; overflow: auto; font-size: 13px;
 }
-.connection .primary {
-  flex: none;
-  height: 40px;
-  padding: 0 13px;
-  font-size: 13px;
+.website label { margin: 0 0 7px; }
+.site-row { display: flex; gap: 8px; }
+.site-row input, .site-row select {
+  min-width: 0; height: 42px; border: 1px solid #d8e2f2; background: white;
+  color: #192945; font: inherit; padding: 0 10px; border-radius: 11px;
 }
-.address {
-  background: white;
-  border: 1px solid var(--line);
-  height: 40px;
-  border-radius: 10px;
-  flex: 1;
-  padding: 0 9px;
-  gap: 4px;
-  min-width: 0;
-  color: var(--sub);
-  font-size: 13px;
-}
-.address input {
+.site-row input { flex: 1; font-size: 13px; }
+.site-row select { font-size: 13px; padding: 0 6px; }
+.site-row input::placeholder { color: #7987a2; }
+.website .primary:disabled { opacity: 1; color: #526b9f; background: #e3ebfc; }
+.manual-start { margin: 12px 0 4px; }
+.settings .sharing { font-size: 12px; margin: 6px 0 2px; color: #647593; }
+.page-options { max-height: 155px; overflow-y: auto; scrollbar-width: thin; }
+.page-options .choice { padding: 9px 12px; }
+.page-options svg { flex-shrink: 0; }
+.website .primary {
   width: 100%;
-  min-width: 0;
-  border: 0;
-  background: none;
-  color: #243755;
+  height: 40px;
+  margin: 14px 0 9px;
+  font-weight: 600;
 }
+.connect-help {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+  font-size: 13px;
+}
+.connect-help summary {
+  color: #355783;
+  cursor: pointer;
+  font-weight: 500;
+}
+.connect-help[open] > summary, .manual-start[open] summary { margin-bottom: 8px; }
+.connect-help ol { margin: 8px 0; padding-left: 21px; line-height: 1.8; }
+.connect-help label { margin: 8px 0 4px; }
+.connect-copy { display: flex; gap: 8px; margin-top: 8px; }
+.connect-copy select { flex: 1; }
+.connect-copy button { color:#2454d6; background:#e2ebff; padding: 7px 14px; }
+.connect-help select, .connect-help input {
+  font: inherit;
+  padding: 8px;
+  background: white;
+  color: var(--text, #192945);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.connect-help input { width: 100%; margin: 4px 0; }
+.connect-help .start-line { font: 12px/1.4 Consolas, monospace; margin-top: 8px; }
+.version-label { float: right; font-size: 12px; color: #66758e; margin-top: 6px; }
+.toggles label + label { margin-top: 14px; }
 .notice {
   margin-top: 10px;
   color: #855525;
